@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   compareNaturalNames,
+  isDownloadableCurriculumItem,
   resolveChapterIndex,
   shouldSkipLectureForQueue
 } from './curriculum-order'
@@ -94,6 +95,16 @@ describe('curriculum-order', () => {
           isAlreadyQueued: false
         })
       ).toBe(false)
+    })
+  })
+
+  describe('isDownloadableCurriculumItem', () => {
+    it('returns true for lecture items and false for non-downloadable classes', () => {
+      expect(isDownloadableCurriculumItem('lecture')).toBe(true)
+      expect(isDownloadableCurriculumItem('chapter')).toBe(false)
+      expect(isDownloadableCurriculumItem('quiz')).toBe(false)
+      expect(isDownloadableCurriculumItem('practice')).toBe(false)
+      expect(isDownloadableCurriculumItem('role-play')).toBe(false)
     })
   })
 })

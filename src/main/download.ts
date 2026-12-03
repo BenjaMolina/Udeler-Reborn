@@ -9,7 +9,12 @@ import { z } from 'zod'
 import { AppSettings, DownloadRequest } from '../preload/types/ipc-types'
 import { addReclaimedBytes, checkBlobExists, insertBlob, recordLectureLink } from './database/db'
 import { store } from './database/store'
-import { resolveChapterDir, sanitizeName } from './download-paths'
+import {
+  computeLectureRetryDelayMs,
+  getMaxLectureFetchAttempts,
+  resolveChapterDir,
+  sanitizeName
+} from './download-paths'
 import { ThrottleStream } from './network/throttle'
 import { encryptAndWriteFileSync, getVaultKey, VaultEncryptStream } from './security/vault'
 import { getHeaders } from './udemy'
@@ -19,6 +24,72 @@ const activeStreams = new Map<
   { req: ClientRequest; file: fs.WriteStream; filePath: string }
 >()
 const canceledDownloads = new Set<number>()
+const REQUEST_TIMEOUT_MS = 30_000
+
+function electronNetRequest(
+  targetUrl: string,
+  headers: Record<string, string> = {},
+  timeoutMs = REQUEST_TIMEOUT_MS
+): Promise<{ statusCode: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const req = net.request({
+      method: 'GET',
+      url: targetUrl,
+      useSessionCookies: true
+    })
+
+    const finishError = (err: Error): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      reject(err)
+    }
+
+    const timer = setTimeout(() => {
+      try {
+        req.abort()
+      } catch {
+        // Ignore abort errors on already-closed requests
+      }
+      finishError(new Error(`Request timed out after ${timeoutMs}ms`))
+    }, timeoutMs)
+
+    for (const [key, value] of Object.entries(headers)) {
+      if (value) {
+        req.setHeader(key, value)
+      }
+    }
+
+    req.on('response', (response) => {
+      const chunks: Buffer[] = []
+      response.on('data', (chunk) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      })
+      response.on('end', () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve({
+          statusCode: response.statusCode,
+          body: Buffer.concat(chunks).toString('utf8')
+        })
+      })
+      response.on('error', (err) => {
+        finishError(err instanceof Error ? err : new Error(String(err)))
+      })
+    })
+
+    req.on('error', (err) => {
+      finishError(err instanceof Error ? err : new Error(String(err)))
+    })
+    req.on('abort', () => {
+      finishError(new Error('Request aborted'))
+    })
+
+    req.end()
+  })
+}
 
 const DownloadUrlSchema = z
   .object({
@@ -135,6 +206,9 @@ function requestJson<T>(
         })
       }
     )
+    req.setTimeout(REQUEST_TIMEOUT_MS, () => {
+      req.destroy(new Error(`Request timed out after ${REQUEST_TIMEOUT_MS}ms`))
+    })
     req.on('error', reject)
   })
 }
@@ -175,6 +249,9 @@ function requestText(
         res.on('end', () => resolve(data))
       }
     )
+    req.setTimeout(REQUEST_TIMEOUT_MS, () => {
+      req.destroy(new Error(`Request timed out after ${REQUEST_TIMEOUT_MS}ms`))
+    })
     req.on('error', reject)
   })
 }
@@ -222,25 +299,25 @@ async function fetchLectureAsset(
   const primaryUrl = `${baseUrl}/api-2.0/users/me/subscribed-courses/${req.courseId}/lectures/${req.lectureId}/?fields[lecture]=asset,supplementary_assets&fields[asset]=@min,download_urls,stream_urls,media_sources,external_url,body,filename,captions`
   const fallbackLectureUrl = `${baseUrl}/api-2.0/courses/${req.courseId}/lectures/${req.lectureId}/?fields[lecture]=asset,supplementary_assets&fields[asset]=@min,download_urls,stream_urls,media_sources,external_url,body,filename,captions`
 
-  // 1. Try net.fetch on primary URL
+  // 1. Try Electron net.request on primary URL (avoids undici ByteString crash while keeping session cookies)
   try {
-    const res = await net.fetch(primaryUrl, { method: 'GET', headers })
-    if (res.ok) {
-      return await res.json()
+    const res = await electronNetRequest(primaryUrl, headers)
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      return JSON.parse(res.body)
     }
-    console.warn(`Primary lecture endpoint returned ${res.status} for lecture ${req.lectureId}`)
-    if (res.status === 403 || res.status === 404) {
+    console.warn(`Primary lecture endpoint returned ${res.statusCode} for lecture ${req.lectureId}`)
+    if (res.statusCode === 403 || res.statusCode === 404) {
       // 2. Try fallback lecture URL (supported for subscription and standard courses)
-      const fbRes = await net.fetch(fallbackLectureUrl, { method: 'GET', headers })
-      if (fbRes.ok) {
-        return await fbRes.json()
+      const fbRes = await electronNetRequest(fallbackLectureUrl, headers)
+      if (fbRes.statusCode >= 200 && fbRes.statusCode < 300) {
+        return JSON.parse(fbRes.body)
       }
       console.warn(
-        `Fallback lecture endpoint returned ${fbRes.status} for lecture ${req.lectureId}`
+        `Fallback lecture endpoint returned ${fbRes.statusCode} for lecture ${req.lectureId}`
       )
     }
   } catch (netErr) {
-    console.warn(`net.fetch failed for lecture ${req.lectureId}:`, netErr)
+    console.warn(`net.request failed for lecture ${req.lectureId}:`, netErr)
   }
 
   // 3. Fallback to subscriber-curriculum-items query (covers all enrollment types, including subscription/Personal Plan)
@@ -248,9 +325,9 @@ async function fetchLectureAsset(
     const curriculumUrl = `${baseUrl}/api-2.0/courses/${req.courseId}/subscriber-curriculum-items/?curriculum_types=lecture&page_size=200&fields[lecture]=title,object_index,asset,supplementary_assets&fields[asset]=@min,download_urls,stream_urls,media_sources,external_url,body,filename,captions`
     let nextUrl: string | null = curriculumUrl
     while (nextUrl) {
-      const curRes = await net.fetch(nextUrl, { method: 'GET', headers })
-      if (!curRes.ok) break
-      const curData = (await curRes.json()) as {
+      const curRes = await electronNetRequest(nextUrl, headers)
+      if (curRes.statusCode < 200 || curRes.statusCode >= 300) break
+      const curData = JSON.parse(curRes.body) as {
         results?: Array<{ id?: number; asset?: unknown; supplementary_assets?: unknown }>
         next?: string | null
       }
@@ -277,7 +354,7 @@ async function fetchLectureAsset(
     console.warn(`Curriculum fallback search failed for lecture ${req.lectureId}:`, curErr)
   }
 
-  // 4. Fallback to Node requestJson in case net.fetch had network issues
+  // 4. Fallback to Node requestJson in case net.request had network issues
   try {
     return await requestJson<unknown>(primaryUrl, headers)
   } catch {
@@ -326,7 +403,7 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
 
   let rawData: unknown = null
   let attempt = 0
-  const maxAttempts = req.autoRetry ? 5 : 1
+  let maxAttempts = req.autoRetry ? 5 : 1
 
   while (attempt < maxAttempts) {
     if (canceledDownloads.has(req.lectureId)) return 'USER_CANCELED'
@@ -338,6 +415,7 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
     } catch (err: unknown) {
       attempt++
       const errMsg = err instanceof Error ? err.message : String(err)
+      maxAttempts = Math.max(maxAttempts, getMaxLectureFetchAttempts(req.autoRetry, errMsg))
       console.warn(
         `Lecture details fetch attempt ${attempt} failed for ${req.lectureId}: ${errMsg}`
       )
@@ -346,8 +424,9 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
         throw new Error(`Failed to fetch lecture details after ${maxAttempts} attempts: ${errMsg}`)
       }
 
+      const retryDelayMs = computeLectureRetryDelayMs(attempt, errMsg)
       await new Promise<void>((resolve): void => {
-        setTimeout(resolve, attempt * 2000)
+        setTimeout(resolve, retryDelayMs)
       })
     }
   }
@@ -392,11 +471,11 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
 
         let capText: string
         try {
-          const capRes = await net.fetch(subtitleUrl)
-          if (capRes.ok) {
-            capText = await capRes.text()
+          const capRes = await electronNetRequest(subtitleUrl)
+          if (capRes.statusCode >= 200 && capRes.statusCode < 300) {
+            capText = capRes.body
           } else {
-            throw new Error(`Subtitle HTTP status: ${capRes.status}`)
+            throw new Error(`Subtitle HTTP status: ${capRes.statusCode}`)
           }
         } catch {
           capText = await requestText(subtitleUrl, {

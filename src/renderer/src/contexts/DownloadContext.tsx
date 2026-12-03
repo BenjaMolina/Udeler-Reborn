@@ -15,7 +15,11 @@ import type {
   FailedDownloadTask,
   QueuedDownloadTask
 } from 'src/preload/types/ipc-types'
-import { resolveChapterIndex, shouldSkipLectureForQueue } from '../utils/curriculum-order'
+import {
+  isDownloadableCurriculumItem,
+  resolveChapterIndex,
+  shouldSkipLectureForQueue
+} from '../utils/curriculum-order'
 import {
   formatDownloadErrorMessage,
   removeFailedTaskById,
@@ -423,7 +427,7 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
       }
 
       const currentIndex = lectureCounter++
-      if (item._class === 'quiz') continue
+      if (!isDownloadableCurriculumItem(item._class)) continue
 
       const isAlreadyQueued =
         downloadQueue.current.some((q) => q.item.id === item.id) ||
@@ -521,7 +525,7 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
           continue
         }
         const currentIndex = lectureCounter++
-        if (item._class === 'quiz') continue
+        if (!isDownloadableCurriculumItem(item._class)) continue
         const isAlreadyQueued =
           downloadQueue.current.some((q) => q.item.id === item.id) ||
           newTasks.some((q) => q.item.id === item.id)

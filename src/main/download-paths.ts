@@ -43,3 +43,20 @@ export const resolveChapterDir = (
 
   return numberedPath
 }
+
+export const isRateLimitOrForbiddenError = (errorMessage: string): boolean => {
+  return /HTTP status:\s*(403|429)\b/i.test(errorMessage)
+}
+
+export const computeLectureRetryDelayMs = (attempt: number, errorMessage: string): number => {
+  if (isRateLimitOrForbiddenError(errorMessage)) {
+    return Math.min(30_000, 3_000 * Math.pow(2, Math.max(0, attempt - 1)))
+  }
+  return Math.max(1, attempt) * 2_000
+}
+
+export const getMaxLectureFetchAttempts = (autoRetry: boolean, errorMessage: string): number => {
+  if (autoRetry) return 5
+  if (isRateLimitOrForbiddenError(errorMessage)) return 3
+  return 1
+}

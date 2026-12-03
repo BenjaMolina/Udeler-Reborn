@@ -10,7 +10,7 @@ export interface Course {
 }
 
 export interface CurriculumItem {
-  _class: 'chapter' | 'lecture' | 'quiz' | 'practice'
+  _class: 'chapter' | 'lecture' | 'quiz' | 'practice' | 'role-play'
   id: number
   title: string
   object_index?: number | null

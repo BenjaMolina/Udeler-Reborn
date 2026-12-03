@@ -41,3 +41,9 @@ export const shouldSkipLectureForQueue = (params: {
     isAlreadyQueued
   )
 }
+
+const NON_DOWNLOADABLE_CLASSES = new Set(['quiz', 'practice', 'role-play'])
+
+export const isDownloadableCurriculumItem = (itemClass: string): boolean => {
+  return itemClass !== 'chapter' && !NON_DOWNLOADABLE_CLASSES.has(itemClass)
+}
