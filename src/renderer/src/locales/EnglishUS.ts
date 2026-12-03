@@ -138,6 +138,14 @@ export const EnglishUS = {
         title: 'Pending Tasks Queue',
         subtitle: 'Reorder download priority or cancel upcoming lectures.'
       },
+      failedPanel: {
+        title: 'Failed Downloads',
+        subtitle: 'Inspect download errors and retry missing lectures.',
+        retry: 'Retry',
+        retryAll: 'Retry All',
+        clearAll: 'Clear All',
+        dismiss: 'Dismiss'
+      },
       refreshDisk: 'Refresh Disk',
       playVideo: 'Play Video',
       readContent: 'Read Content',

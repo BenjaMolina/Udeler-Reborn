@@ -12,9 +12,15 @@ import type {
   Course,
   CurriculumItem,
   DownloadContextType,
+  FailedDownloadTask,
   QueuedDownloadTask
 } from 'src/preload/types/ipc-types'
 import { resolveChapterIndex } from '../utils/curriculum-order'
+import {
+  formatDownloadErrorMessage,
+  removeFailedTaskById,
+  upsertFailedTask
+} from '../utils/failed-downloads'
 
 const DownloadContext = createContext<DownloadContextType | undefined>(undefined)
 
@@ -24,10 +30,12 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
   const [queueStatus, setQueueStatus] = useState<'idle' | 'running' | 'paused'>('idle')
   const [queueCount, setQueueCount] = useState<number>(0)
   const [queuedTasks, setQueuedTasks] = useState<QueuedDownloadTask[]>([])
+  const [failedTasks, setFailedTasks] = useState<FailedDownloadTask[]>([])
   const [isPathAlertOpen, setIsPathAlertOpen] = useState<boolean>(false)
 
   // --- QUEUE WORKERS ---
   const downloadQueue = useRef<QueuedDownloadTask[]>([])
+  const failedTasksRef = useRef<FailedDownloadTask[]>([])
 
   const [downloadPercentages, setDownloadPercentages] = useState<Record<number, number>>({})
   const [downloadSpeeds, setDownloadSpeeds] = useState<Record<number, number>>({})
@@ -90,17 +98,45 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   useEffect(() => {
     const loadSavedQueue = async (): Promise<void> => {
-      const savedQueue = (await window.api.invoke('store-get', 'saved_queue')) as
-        typeof downloadQueue.current | undefined
+      const [savedQueue, savedFailed] = (await Promise.all([
+        window.api.invoke('store-get', 'saved_queue'),
+        window.api.invoke('store-get', 'saved_failed_tasks')
+      ])) as [QueuedDownloadTask[] | undefined, FailedDownloadTask[] | undefined]
+
       if (savedQueue && savedQueue.length > 0) {
         downloadQueue.current = savedQueue
+        setQueuedTasks([...savedQueue])
         setQueueCount(savedQueue.length)
         totalSessionItems.current = savedQueue.length
         setQueueStatus('paused')
       }
+
+      if (savedFailed && savedFailed.length > 0) {
+        failedTasksRef.current = savedFailed
+        setFailedTasks(savedFailed)
+        setDownloadProgress((prev) => {
+          const next = { ...prev }
+          for (const task of savedFailed) {
+            if (next[task.item.id] !== 'downloading' && next[task.item.id] !== 'success') {
+              next[task.item.id] = 'error'
+            }
+          }
+          return next
+        })
+      }
     }
     loadSavedQueue()
   }, [])
+
+  const updateFailedTasks = useCallback(
+    (updater: (prev: FailedDownloadTask[]) => FailedDownloadTask[]): void => {
+      const next = updater(failedTasksRef.current)
+      failedTasksRef.current = next
+      setFailedTasks(next)
+      window.api.invoke('store-set', 'saved_failed_tasks', next)
+    },
+    []
+  )
 
   const syncQueueToDisk = useCallback((): void => {
     setQueuedTasks([...downloadQueue.current])
@@ -172,6 +208,7 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
   ): Promise<void> => {
     if (!course) return
     setDownloadProgress((prev) => ({ ...prev, [item.id]: 'downloading' }))
+    updateFailedTasks((prev) => removeFailedTaskById(prev, item.id))
 
     setActiveDownloads((prev) => ({
       ...prev,
@@ -228,6 +265,17 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
       } else {
         console.error('Download Failed:', error)
         setDownloadProgress((prev) => ({ ...prev, [item.id]: 'error' }))
+        updateFailedTasks((prev) =>
+          upsertFailedTask(prev, {
+            course,
+            item,
+            chapterTitle: chapterTitle || 'Uncategorized',
+            chapterIndex,
+            index: lectureIndex,
+            error: formatDownloadErrorMessage(error),
+            failedAt: new Date().toISOString()
+          })
+        )
       }
     } finally {
       if (!isPaused && !isCanceled) {
@@ -447,6 +495,95 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
     return newTasks.length
   }
 
+  const enqueueTasksForRetry = (tasks: FailedDownloadTask[]): void => {
+    const toQueue: QueuedDownloadTask[] = tasks
+      .filter((task) => {
+        const isAlreadyQueued = downloadQueue.current.some((q) => q.item.id === task.item.id)
+        const isDownloading = downloadProgress[task.item.id] === 'downloading'
+        return !isAlreadyQueued && !isDownloading
+      })
+      .map(({ course, item, chapterTitle, chapterIndex, index }) => ({
+        course,
+        item,
+        chapterTitle,
+        chapterIndex,
+        index
+      }))
+
+    if (toQueue.length === 0) return
+
+    totalSessionItems.current += toQueue.length
+    downloadQueue.current = [...downloadQueue.current, ...toQueue]
+    syncQueueToDisk()
+
+    manualOverride.current = true
+    isQueuePaused.current = false
+    setQueueStatus('running')
+    const availableWorkers = Math.max(0, 3 - activeWorkers.current)
+    for (let i = 0; i < availableWorkers; i++) {
+      setTimeout(processQueue, i * 500)
+    }
+  }
+
+  const retryFailedItem = (lectureId: number): void => {
+    const task = failedTasksRef.current.find((t) => t.item.id === lectureId)
+    if (!task) return
+
+    updateFailedTasks((prev) => removeFailedTaskById(prev, lectureId))
+    setDownloadProgress((prev) => {
+      if (prev[lectureId] !== 'error') return prev
+      const next = { ...prev }
+      delete next[lectureId]
+      return next
+    })
+    enqueueTasksForRetry([task])
+  }
+
+  const retryAllFailed = (): void => {
+    const tasks = [...failedTasksRef.current]
+    if (tasks.length === 0) return
+
+    updateFailedTasks(() => [])
+    setDownloadProgress((prev) => {
+      const next = { ...prev }
+      for (const task of tasks) {
+        if (next[task.item.id] === 'error') {
+          delete next[task.item.id]
+        }
+      }
+      return next
+    })
+    enqueueTasksForRetry(tasks)
+  }
+
+  const dismissFailedItem = useCallback(
+    (lectureId: number): void => {
+      updateFailedTasks((prev) => removeFailedTaskById(prev, lectureId))
+      setDownloadProgress((prev) => {
+        if (prev[lectureId] !== 'error') return prev
+        const next = { ...prev }
+        delete next[lectureId]
+        return next
+      })
+    },
+    [updateFailedTasks]
+  )
+
+  const clearFailedTasks = useCallback((): void => {
+    const idsToClear = new Set(failedTasksRef.current.map((t) => t.item.id))
+    updateFailedTasks(() => [])
+    if (idsToClear.size === 0) return
+    setDownloadProgress((prev) => {
+      const next = { ...prev }
+      for (const id of idsToClear) {
+        if (next[id] === 'error') {
+          delete next[id]
+        }
+      }
+      return next
+    })
+  }, [updateFailedTasks])
+
   const pauseQueue = useCallback((): void => {
     manualOverride.current = false
     isQueuePaused.current = true
@@ -568,6 +705,7 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
         queueStatus,
         queueCount,
         queuedTasks,
+        failedTasks,
         isPathAlertOpen,
         setIsPathAlertOpen,
         validateDownloadPath,
@@ -579,7 +717,11 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
         cancelQueue,
         moveQueueItem,
         removeQueueItem,
-        prioritizeQueueItem
+        prioritizeQueueItem,
+        retryFailedItem,
+        retryAllFailed,
+        dismissFailedItem,
+        clearFailedTasks
       }}
     >
       {children}

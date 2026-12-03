@@ -626,7 +626,15 @@ app.whenReady().then(() => {
         maxKbps: settings.maxKbps || 0
       }
 
-      return await processDownload(fullRequest)
+      try {
+        return await processDownload(fullRequest)
+      } catch (err: unknown) {
+        const errMsg = err instanceof Error ? err.message : String(err)
+        console.error(
+          `Download failed [Course: ${req.courseTitle} | Chapter: ${req.chapterTitle} | Lecture #${req.lectureIndex}: ${req.lectureTitle} (ID_${req.lectureId})]: ${errMsg}`
+        )
+        throw err
+      }
     }
   )
 

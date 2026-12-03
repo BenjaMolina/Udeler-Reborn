@@ -38,6 +38,11 @@ export interface QueuedDownloadTask {
   index: number
 }
 
+export interface FailedDownloadTask extends QueuedDownloadTask {
+  error: string
+  failedAt: string
+}
+
 export interface DownloadContextType {
   downloadProgress: Record<number, string>
   setDownloadProgress: React.Dispatch<React.SetStateAction<Record<number, string>>>
@@ -47,6 +52,7 @@ export interface DownloadContextType {
   queueStatus: 'idle' | 'running' | 'paused'
   queueCount: number
   queuedTasks: QueuedDownloadTask[]
+  failedTasks: FailedDownloadTask[]
   isPathAlertOpen: boolean
   setIsPathAlertOpen: React.Dispatch<React.SetStateAction<boolean>>
   validateDownloadPath: () => Promise<boolean>
@@ -71,6 +77,10 @@ export interface DownloadContextType {
   moveQueueItem: (fromIndex: number, toIndex: number) => void
   removeQueueItem: (lectureId: number) => void
   prioritizeQueueItem: (lectureId: number) => void
+  retryFailedItem: (lectureId: number) => void
+  retryAllFailed: () => void
+  dismissFailedItem: (lectureId: number) => void
+  clearFailedTasks: () => void
 }
 
 export interface DownloadedFile {

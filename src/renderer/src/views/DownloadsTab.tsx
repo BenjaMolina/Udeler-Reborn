@@ -85,9 +85,14 @@ export const DownloadsTab: React.FC<DownloadsTabProps> = ({
     queueStatus,
     queueCount,
     queuedTasks = [],
+    failedTasks = [],
     moveQueueItem,
     removeQueueItem,
     prioritizeQueueItem,
+    retryFailedItem,
+    retryAllFailed,
+    dismissFailedItem,
+    clearFailedTasks,
     pauseQueue,
     resumeQueue,
     cancelQueue
@@ -99,6 +104,7 @@ export const DownloadsTab: React.FC<DownloadsTabProps> = ({
   const [isScanning, setIsScanning] = useState(true)
   const [selectedMedia, setSelectedMedia] = useState<DownloadedFile | null>(null)
   const [isQueueExpanded, setIsQueueExpanded] = useState<boolean>(true)
+  const [isFailedExpanded, setIsFailedExpanded] = useState<boolean>(true)
   const videoRef = useRef<HTMLVideoElement>(null)
 
   const lectureIdMatch = selectedMedia?.file.match(/\[ID_(\d+)\]/)
@@ -429,13 +435,146 @@ export const DownloadsTab: React.FC<DownloadsTabProps> = ({
           </div>
           <div className="p-6 bg-white/60 dark:bg-white/5 border border-red-200 dark:border-red-500/20 rounded-4xl shadow-xl">
             <h3 className="font-bold text-gray-600 dark:text-gray-300 mb-2">{t.words.failed}</h3>
-            <p className="text-4xl font-black text-gray-900 dark:text-white">{stats.error}</p>
+            <p className="text-4xl font-black text-gray-900 dark:text-white">
+              {Math.max(stats.error, failedTasks.length)}
+            </p>
           </div>
           <div className="p-6 bg-white/60 dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded-4xl shadow-xl">
             <h3 className="font-bold text-gray-600 dark:text-gray-300 mb-2">{t.words.drmLocked}</h3>
             <p className="text-4xl font-black text-gray-900 dark:text-white">{stats.drm}</p>
           </div>
         </div>
+
+        {/* --- FAILED DOWNLOADS SECTION --- */}
+        {failedTasks.length > 0 && (
+          <div className="bg-white/60 dark:bg-white/5 backdrop-blur-xl border border-red-200 dark:border-red-500/20 rounded-4xl shadow-xl p-6 transition-all animate-in fade-in duration-300">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-xl bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-400">
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2"
+                      d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+                    />
+                  </svg>
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                    {t.views.downloads.failedPanel.title}
+                    <span className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-400">
+                      {failedTasks.length}
+                    </span>
+                  </h3>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    {t.views.downloads.failedPanel.subtitle}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 self-end sm:self-auto">
+                <button
+                  onClick={retryAllFailed}
+                  className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl shadow-sm transition-all cursor-pointer flex items-center gap-1.5"
+                >
+                  <svg
+                    className="w-3.5 h-3.5"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2"
+                      d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                    />
+                  </svg>
+                  {t.views.downloads.failedPanel.retryAll}
+                </button>
+                <button
+                  onClick={clearFailedTasks}
+                  className="px-3.5 py-1.5 bg-red-100 dark:bg-red-500/15 hover:bg-red-500 text-red-600 dark:text-red-400 hover:text-white text-xs font-bold rounded-xl transition-all cursor-pointer"
+                >
+                  {t.views.downloads.failedPanel.clearAll}
+                </button>
+                <button
+                  onClick={() => setIsFailedExpanded(!isFailedExpanded)}
+                  className="p-2 text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white rounded-xl hover:bg-gray-100 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                >
+                  <svg
+                    className={`w-5 h-5 transition-transform duration-300 ${isFailedExpanded ? 'rotate-180' : ''}`}
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2"
+                      d="M19 9l-7 7-7-7"
+                    />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            {isFailedExpanded && (
+              <div className="max-h-72 overflow-y-auto custom-scrollbar flex flex-col gap-2 pr-1">
+                {failedTasks.map((task) => (
+                  <div
+                    key={task.item.id}
+                    className="flex items-center justify-between p-3.5 bg-white dark:bg-black/20 border border-red-100 dark:border-red-500/15 rounded-2xl hover:border-red-500/40 transition-all gap-4"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-gray-900 dark:text-white truncate">
+                        {task.item.title}
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                        {task.course.title} <span className="opacity-40">•</span>{' '}
+                        {task.chapterTitle}
+                      </p>
+                      <p
+                        className="text-xs font-mono text-red-600 dark:text-red-400 truncate mt-1"
+                        title={task.error}
+                      >
+                        {task.error}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        onClick={() => retryFailedItem(task.item.id)}
+                        className="px-3 py-1.5 bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                      >
+                        {t.views.downloads.failedPanel.retry}
+                      </button>
+                      <button
+                        onClick={() => dismissFailedItem(task.item.id)}
+                        className="p-1.5 text-red-500 hover:text-white hover:bg-red-500 rounded-lg transition-colors cursor-pointer"
+                        title={t.views.downloads.failedPanel.dismiss}
+                      >
+                        <svg
+                          className="w-4 h-4"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth="2"
+                            d="M6 18L18 6M6 6l12 12"
+                          />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* --- QUEUE MANAGER / REORDERING SECTION --- */}
         {queuedTasks.length > 0 && (
