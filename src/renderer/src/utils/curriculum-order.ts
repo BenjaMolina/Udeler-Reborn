@@ -24,3 +24,20 @@ export const resolveChapterIndex = (
 export const compareNaturalNames = (a: string, b: string): number => {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
 }
+
+export const shouldSkipLectureForQueue = (params: {
+  memoryStatus?: string
+  diskStatus?: string
+  isDrm?: boolean
+  isAlreadyQueued: boolean
+}): boolean => {
+  const { memoryStatus, diskStatus, isDrm, isAlreadyQueued } = params
+  return (
+    memoryStatus === 'downloading' ||
+    memoryStatus === 'success' ||
+    memoryStatus === 'drm' ||
+    diskStatus === 'success' ||
+    Boolean(isDrm) ||
+    isAlreadyQueued
+  )
+}

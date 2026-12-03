@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { compareNaturalNames, resolveChapterIndex } from './curriculum-order'
+import {
+  compareNaturalNames,
+  resolveChapterIndex,
+  shouldSkipLectureForQueue
+} from './curriculum-order'
 
 describe('curriculum-order', () => {
   describe('resolveChapterIndex', () => {
@@ -35,6 +39,61 @@ describe('curriculum-order', () => {
         '11 - Payments and shipping',
         '100 - Bonus'
       ])
+    })
+  })
+
+  describe('shouldSkipLectureForQueue', () => {
+    it('skips when lecture exists on disk even if memoryStatus is undefined', () => {
+      expect(
+        shouldSkipLectureForQueue({
+          memoryStatus: undefined,
+          diskStatus: 'success',
+          isDrm: false,
+          isAlreadyQueued: false
+        })
+      ).toBe(true)
+    })
+
+    it('skips when memoryStatus is downloading, success, or drm', () => {
+      expect(
+        shouldSkipLectureForQueue({ memoryStatus: 'downloading', isAlreadyQueued: false })
+      ).toBe(true)
+      expect(shouldSkipLectureForQueue({ memoryStatus: 'success', isAlreadyQueued: false })).toBe(
+        true
+      )
+      expect(shouldSkipLectureForQueue({ memoryStatus: 'drm', isAlreadyQueued: false })).toBe(true)
+    })
+
+    it('skips when lecture is marked DRM or already queued', () => {
+      expect(shouldSkipLectureForQueue({ isDrm: true, isAlreadyQueued: false })).toBe(true)
+      expect(shouldSkipLectureForQueue({ isDrm: false, isAlreadyQueued: true })).toBe(true)
+    })
+
+    it('does not skip missing, failed, or paused lectures that are not on disk, DRM, or queued', () => {
+      expect(
+        shouldSkipLectureForQueue({
+          memoryStatus: undefined,
+          diskStatus: undefined,
+          isDrm: false,
+          isAlreadyQueued: false
+        })
+      ).toBe(false)
+      expect(
+        shouldSkipLectureForQueue({
+          memoryStatus: 'error',
+          diskStatus: undefined,
+          isDrm: false,
+          isAlreadyQueued: false
+        })
+      ).toBe(false)
+      expect(
+        shouldSkipLectureForQueue({
+          memoryStatus: 'paused',
+          diskStatus: undefined,
+          isDrm: false,
+          isAlreadyQueued: false
+        })
+      ).toBe(false)
     })
   })
 })

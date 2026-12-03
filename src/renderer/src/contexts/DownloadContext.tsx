@@ -15,7 +15,7 @@ import type {
   FailedDownloadTask,
   QueuedDownloadTask
 } from 'src/preload/types/ipc-types'
-import { resolveChapterIndex } from '../utils/curriculum-order'
+import { resolveChapterIndex, shouldSkipLectureForQueue } from '../utils/curriculum-order'
 import {
   formatDownloadErrorMessage,
   removeFailedTaskById,
@@ -330,6 +330,50 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
     }
   }
 
+  const loadCourseDiskAndDrmState = async (
+    course: Course
+  ): Promise<{
+    localDiskState: Record<number, string>
+    drmState: Record<string, boolean>
+    hydratedStatuses: Record<number, string>
+  }> => {
+    const [rawDisk, rawDrm] = (await Promise.all([
+      window.api.invoke('check-local-downloads', course.title),
+      window.api.invoke('store-get', `drm_${course.id}`)
+    ])) as [Record<number, string> | undefined, Record<string, boolean> | undefined]
+
+    const localDiskState = rawDisk || {}
+    const drmState = rawDrm || {}
+    const hydratedStatuses: Record<number, string> = {}
+
+    for (const [idStr, status] of Object.entries(localDiskState)) {
+      if (status === 'success') {
+        hydratedStatuses[parseInt(idStr, 10)] = 'success'
+      }
+    }
+    for (const [idStr, isDrm] of Object.entries(drmState)) {
+      if (isDrm) {
+        hydratedStatuses[parseInt(idStr, 10)] = 'drm'
+      }
+    }
+
+    return { localDiskState, drmState, hydratedStatuses }
+  }
+
+  const mergeHydratedStatuses = (hydratedStatuses: Record<number, string>): void => {
+    if (Object.keys(hydratedStatuses).length === 0) return
+    setDownloadProgress((prev) => {
+      const next = { ...prev }
+      for (const [idStr, status] of Object.entries(hydratedStatuses)) {
+        const id = parseInt(idStr, 10)
+        if (next[id] !== 'downloading') {
+          next[id] = status
+        }
+      }
+      return next
+    })
+  }
+
   const startDownloadQueue = async (
     course: Course,
     curriculum: CurriculumItem[],
@@ -359,6 +403,9 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
       }
     }
 
+    const { localDiskState, drmState, hydratedStatuses } = await loadCourseDiskAndDrmState(course)
+    mergeHydratedStatuses(hydratedStatuses)
+
     let trackingTitle = currentChapterTitle
     let trackingChapterIndex: number | undefined
     let chapterCounter = 0
@@ -378,10 +425,20 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
       const currentIndex = lectureCounter++
       if (item._class === 'quiz') continue
 
-      const status = downloadProgress[item.id]
+      const isAlreadyQueued =
+        downloadQueue.current.some((q) => q.item.id === item.id) ||
+        newTasks.some((q) => q.item.id === item.id)
 
-      const isAlreadyQueued = downloadQueue.current.some((q) => q.item.id === item.id)
-      if (status === 'downloading' || status === 'success' || isAlreadyQueued) continue
+      if (
+        shouldSkipLectureForQueue({
+          memoryStatus: downloadProgress[item.id],
+          diskStatus: localDiskState[item.id],
+          isDrm: Boolean(drmState[String(item.id)]),
+          isAlreadyQueued
+        })
+      ) {
+        continue
+      }
 
       newTasks.push({
         course,
@@ -442,9 +499,13 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
     }
 
     const newTasks: typeof downloadQueue.current = []
+    const mergedHydratedStatuses: Record<number, string> = {}
 
     for (const entry of courseList) {
       const { course, curriculum } = entry
+      const { localDiskState, drmState, hydratedStatuses } = await loadCourseDiskAndDrmState(course)
+      Object.assign(mergedHydratedStatuses, hydratedStatuses)
+
       let trackingTitle = 'Uncategorized'
       let trackingChapterIndex: number | undefined
       let chapterCounter = 0
@@ -461,9 +522,21 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
         }
         const currentIndex = lectureCounter++
         if (item._class === 'quiz') continue
-        const status = downloadProgress[item.id]
-        const isAlreadyQueued = downloadQueue.current.some((q) => q.item.id === item.id)
-        if (status === 'downloading' || status === 'success' || isAlreadyQueued) continue
+        const isAlreadyQueued =
+          downloadQueue.current.some((q) => q.item.id === item.id) ||
+          newTasks.some((q) => q.item.id === item.id)
+
+        if (
+          shouldSkipLectureForQueue({
+            memoryStatus: downloadProgress[item.id],
+            diskStatus: localDiskState[item.id],
+            isDrm: Boolean(drmState[String(item.id)]),
+            isAlreadyQueued
+          })
+        ) {
+          continue
+        }
+
         newTasks.push({
           course,
           item,
@@ -473,6 +546,8 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
         })
       }
     }
+
+    mergeHydratedStatuses(mergedHydratedStatuses)
 
     if (newTasks.length === 0) return 0
     totalSessionItems.current += newTasks.length
