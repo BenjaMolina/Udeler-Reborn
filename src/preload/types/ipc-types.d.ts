@@ -13,6 +13,7 @@ export interface CurriculumItem {
   _class: 'chapter' | 'lecture' | 'quiz' | 'practice'
   id: number
   title: string
+  object_index?: number | null
   asset?: {
     asset_type: string
     time_estimation?: number
@@ -33,6 +34,7 @@ export interface QueuedDownloadTask {
   course: Course
   item: CurriculumItem
   chapterTitle: string
+  chapterIndex?: number
   index: number
 }
 
@@ -52,7 +54,8 @@ export interface DownloadContextType {
     course: Course,
     item: CurriculumItem,
     chapterTitle: string,
-    lectureIndex: number
+    lectureIndex: number,
+    chapterIndex?: number
   ) => Promise<void>
   startDownloadQueue: (
     course: Course,
@@ -93,6 +96,7 @@ export interface DownloadRequest {
   courseId: number
   courseTitle: string
   chapterTitle: string
+  chapterIndex?: number
   lectureId: number
   lectureTitle: string
   lectureIndex: number

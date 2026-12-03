@@ -1,5 +1,6 @@
 import { useDownload } from '@renderer/contexts/DownloadContext'
 import { useI18n } from '@renderer/contexts/I18nContext'
+import { compareNaturalNames } from '@renderer/utils/curriculum-order'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Course,
@@ -123,7 +124,7 @@ export const DownloadsTab: React.FC<DownloadsTabProps> = ({
       activeCourse
         ? Array.from(
             new Set(downloadedFiles.filter((f) => f.course === activeCourse).map((f) => f.chapter))
-          )
+          ).sort(compareNaturalNames)
         : [],
     [downloadedFiles, activeCourse]
   )
@@ -131,7 +132,9 @@ export const DownloadsTab: React.FC<DownloadsTabProps> = ({
   const filesList = useMemo(
     () =>
       activeChapter
-        ? downloadedFiles.filter((f) => f.course === activeCourse && f.chapter === activeChapter)
+        ? downloadedFiles
+            .filter((f) => f.course === activeCourse && f.chapter === activeChapter)
+            .sort((a, b) => compareNaturalNames(a.file, b.file))
         : [],
     [downloadedFiles, activeCourse, activeChapter]
   )

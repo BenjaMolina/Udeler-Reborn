@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { AppSettings, DownloadRequest } from '../preload/types/ipc-types'
 import { addReclaimedBytes, checkBlobExists, insertBlob, recordLectureLink } from './database/db'
 import { store } from './database/store'
+import { resolveChapterDir, sanitizeName } from './download-paths'
 import { ThrottleStream } from './network/throttle'
 import { encryptAndWriteFileSync, getVaultKey, VaultEncryptStream } from './security/vault'
 import { getHeaders } from './udemy'
@@ -18,10 +19,6 @@ const activeStreams = new Map<
   { req: ClientRequest; file: fs.WriteStream; filePath: string }
 >()
 const canceledDownloads = new Set<number>()
-
-const sanitizeName = (name: string): string => {
-  return name.replace(/[<>:"/\\|?*]+/g, '-').trim()
-}
 
 const DownloadUrlSchema = z
   .object({
@@ -293,10 +290,10 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
 
   const minutes = req.timeEstimation ? ` (${Math.ceil(req.timeEstimation / 60)}m)` : ''
   const cleanCourse = sanitizeName(req.courseTitle)
-  const cleanChapter = sanitizeName(req.chapterTitle)
   const cleanLecture = `${String(req.lectureIndex).padStart(2, '0')} - ${sanitizeName(req.lectureTitle)}${minutes} [ID_${req.lectureId}]`
 
-  const targetDir = path.join(req.downloadPath, cleanCourse, cleanChapter)
+  const courseDir = path.join(req.downloadPath, cleanCourse)
+  const targetDir = resolveChapterDir(courseDir, req.chapterTitle, req.chapterIndex)
 
   const settings = store.get('app_settings') as AppSettings | undefined
   const isVaultMode = settings?.vaultMode ?? false

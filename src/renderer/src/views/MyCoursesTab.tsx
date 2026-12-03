@@ -1,5 +1,6 @@
 import { useDownload } from '@renderer/contexts/DownloadContext'
 import { useI18n } from '@renderer/contexts/I18nContext'
+import { resolveChapterIndex } from '@renderer/utils/curriculum-order'
 import { useCallback, useEffect, useState } from 'react'
 import {
   Course,
@@ -778,10 +779,16 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
                 <div className="flex flex-col gap-2">
                   {(() => {
                     let activeChapterName = 'Uncategorized'
+                    let activeChapterIndex: number | undefined
+                    let chapterCounter = 0
                     let lectureCounter = 1
                     return curriculum.map((item) => {
                       if (item._class === 'chapter') {
                         activeChapterName = item.title
+                        if (item.id !== -999) {
+                          chapterCounter++
+                        }
+                        activeChapterIndex = resolveChapterIndex(item, chapterCounter)
                         return (
                           <h3
                             key={item.id}
@@ -795,6 +802,7 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
                       const currentLectureIndex = lectureCounter++
                       const status = downloadProgress[item.id]
                       const chapterForThisItem = activeChapterName
+                      const chapterIndexForThisItem = activeChapterIndex
                       const percent = downloadPercentages[item.id] || 0
                       return (
                         <div
@@ -924,7 +932,8 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
                                         selectedCourse,
                                         item,
                                         chapterForThisItem,
-                                        currentLectureIndex
+                                        currentLectureIndex,
+                                        chapterIndexForThisItem
                                       )
                                   }}
                                   disabled={

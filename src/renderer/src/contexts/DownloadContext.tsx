@@ -14,6 +14,7 @@ import type {
   DownloadContextType,
   QueuedDownloadTask
 } from 'src/preload/types/ipc-types'
+import { resolveChapterIndex } from '../utils/curriculum-order'
 
 const DownloadContext = createContext<DownloadContextType | undefined>(undefined)
 
@@ -26,9 +27,7 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
   const [isPathAlertOpen, setIsPathAlertOpen] = useState<boolean>(false)
 
   // --- QUEUE WORKERS ---
-  const downloadQueue = useRef<
-    { course: Course; item: CurriculumItem; chapterTitle: string; index: number }[]
-  >([])
+  const downloadQueue = useRef<QueuedDownloadTask[]>([])
 
   const [downloadPercentages, setDownloadPercentages] = useState<Record<number, number>>({})
   const [downloadSpeeds, setDownloadSpeeds] = useState<Record<number, number>>({})
@@ -168,7 +167,8 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
     course: Course,
     item: CurriculumItem,
     chapterTitle: string,
-    lectureIndex: number
+    lectureIndex: number,
+    chapterIndex?: number
   ): Promise<void> => {
     if (!course) return
     setDownloadProgress((prev) => ({ ...prev, [item.id]: 'downloading' }))
@@ -188,6 +188,7 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
       courseId: course.id,
       courseTitle: course.title,
       chapterTitle: chapterTitle || 'Uncategorized',
+      chapterIndex,
       lectureId: item.id,
       lectureTitle: item.title,
       lectureIndex: lectureIndex,
@@ -210,7 +211,13 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
 
       if (errorMessage.includes('USER_PAUSED')) {
         setDownloadProgress((prev) => ({ ...prev, [item.id]: 'paused' }))
-        downloadQueue.current.unshift({ course, item, chapterTitle, index: lectureIndex })
+        downloadQueue.current.unshift({
+          course,
+          item,
+          chapterTitle,
+          chapterIndex,
+          index: lectureIndex
+        })
         isPaused = true
       } else if (errorMessage.includes('USER_CANCELED')) {
         isPaused = true
@@ -263,7 +270,8 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
         nextTask.course,
         nextTask.item,
         nextTask.chapterTitle,
-        nextTask.index
+        nextTask.index,
+        nextTask.chapterIndex
       )
     } catch {
       console.error('Worker failed on item', nextTask.item.id)
@@ -304,12 +312,18 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
     }
 
     let trackingTitle = currentChapterTitle
+    let trackingChapterIndex: number | undefined
+    let chapterCounter = 0
     let lectureCounter = 1
     const newTasks: typeof downloadQueue.current = []
 
     for (const item of curriculum) {
       if (item._class === 'chapter') {
         trackingTitle = item.title
+        if (item.id !== -999) {
+          chapterCounter++
+        }
+        trackingChapterIndex = resolveChapterIndex(item, chapterCounter)
         continue
       }
 
@@ -321,7 +335,13 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
       const isAlreadyQueued = downloadQueue.current.some((q) => q.item.id === item.id)
       if (status === 'downloading' || status === 'success' || isAlreadyQueued) continue
 
-      newTasks.push({ course, item, chapterTitle: trackingTitle, index: currentIndex })
+      newTasks.push({
+        course,
+        item,
+        chapterTitle: trackingTitle,
+        chapterIndex: trackingChapterIndex,
+        index: currentIndex
+      })
     }
 
     if (newTasks.length === 0) return 0
@@ -378,11 +398,17 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
     for (const entry of courseList) {
       const { course, curriculum } = entry
       let trackingTitle = 'Uncategorized'
+      let trackingChapterIndex: number | undefined
+      let chapterCounter = 0
       let lectureCounter = 1
 
       for (const item of curriculum) {
         if (item._class === 'chapter') {
           trackingTitle = item.title
+          if (item.id !== -999) {
+            chapterCounter++
+          }
+          trackingChapterIndex = resolveChapterIndex(item, chapterCounter)
           continue
         }
         const currentIndex = lectureCounter++
@@ -390,7 +416,13 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
         const status = downloadProgress[item.id]
         const isAlreadyQueued = downloadQueue.current.some((q) => q.item.id === item.id)
         if (status === 'downloading' || status === 'success' || isAlreadyQueued) continue
-        newTasks.push({ course, item, chapterTitle: trackingTitle, index: currentIndex })
+        newTasks.push({
+          course,
+          item,
+          chapterTitle: trackingTitle,
+          chapterIndex: trackingChapterIndex,
+          index: currentIndex
+        })
       }
     }
 
