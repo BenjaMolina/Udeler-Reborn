@@ -294,6 +294,22 @@ export const EnglishUS = {
         title: 'Vault Mode (Encrypted Storage)',
         subtitle: 'Encrypts downloaded videos and auth tokens on disk using your OS Keychain.'
       },
+      drm: {
+        title: 'DRM Downloads (Widevine)',
+        subtitle:
+          'Hand DRM-protected lectures to the Python engine. Leave disabled to keep the current behavior for non-DRM content.',
+        enable: 'Enable DRM sidecar',
+        launcher: 'Launcher',
+        launcherDocker: 'Docker (recommended)',
+        launcherPython: 'Python (requires pywidevine + ffmpeg)',
+        image: 'Docker image',
+        pythonPath: 'Python executable',
+        configDir: 'Config folder (keyfile.json / devices)',
+        browse: 'Browse...',
+        test: 'Test configuration',
+        testing: 'Testing...',
+        ok: 'Configuration looks good.'
+      },
       storage: {
         title: 'Storage Optimization',
         sweeping: 'Sweeping...',

@@ -1,6 +1,7 @@
 import { LibraryHealthPanel } from '@renderer/components/LibraryHealthPanel'
 import { useI18n } from '@renderer/contexts/I18nContext'
 import { useEffect, useState } from 'react'
+import type { DrmSidecarCheckResult, DrmSidecarConfig } from 'src/preload/types/ipc-types'
 
 export interface SettingsTabProps {
   onDirtyChange?: (isDirty: boolean) => void
@@ -44,6 +45,17 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [gcResult, setGcResult] = useState<{ purgedCount: number; freedBytes: number } | null>(null)
 
   const [isLangMenuOpen, setIsLangMenuOpen] = useState<boolean>(false)
+
+  const [drmConfig, setDrmConfig] = useState<DrmSidecarConfig>({
+    enabled: false,
+    launcher: 'docker',
+    image: 'udemy-downloader-udemy-downloader:latest',
+    pythonPath: 'python',
+    cwd: ''
+  })
+  const [savedDrmConfig, setSavedDrmConfig] = useState<DrmSidecarConfig | null>(null)
+  const [drmCheck, setDrmCheck] = useState<DrmSidecarCheckResult | null>(null)
+  const [isCheckingDrm, setIsCheckingDrm] = useState<boolean>(false)
   const activeLocaleMeta =
     availableLocales.find((l) => l.code === currentLocale) || availableLocales[0]
 
@@ -100,6 +112,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         setAppSettings(current)
         setSavedSettings(current)
       }
+
+      const drm = (await window.api.invoke('get-drm-config')) as DrmSidecarConfig
+      setDrmConfig(drm)
+      setSavedDrmConfig(drm)
     }
     loadSettings()
     window.api.invoke('get-storage-stats').then(setReclaimedBytes)
@@ -107,9 +123,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   useEffect(() => {
     if (!savedSettings) return
-    const isDirty = JSON.stringify(appSettings) !== JSON.stringify(savedSettings)
-    onDirtyChange?.(isDirty)
-  }, [appSettings, savedSettings, onDirtyChange])
+    const settingsDirty = JSON.stringify(appSettings) !== JSON.stringify(savedSettings)
+    const drmDirty = savedDrmConfig
+      ? JSON.stringify(drmConfig) !== JSON.stringify(savedDrmConfig)
+      : false
+    onDirtyChange?.(settingsDirty || drmDirty)
+  }, [appSettings, savedSettings, drmConfig, savedDrmConfig, onDirtyChange])
 
   // --- HANDLERS ---
   const handleExportLogs = async (): Promise<void> => {
@@ -172,7 +191,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setIsSavingSettings(true)
     try {
       await window.api.invoke('store-set', 'app_settings', appSettings)
+      await window.api.invoke('set-drm-config', drmConfig)
       setSavedSettings(appSettings)
+      setSavedDrmConfig(drmConfig)
       onDirtyChange?.(false)
       setTimeout(() => setIsSavingSettings(false), 1000)
       return true
@@ -187,6 +208,33 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     if (savedSettings) {
       setAppSettings(savedSettings)
       onDirtyChange?.(false)
+    }
+    if (savedDrmConfig) {
+      setDrmConfig(savedDrmConfig)
+      setDrmCheck(null)
+      onDirtyChange?.(false)
+    }
+  }
+
+  const handleSelectDrmConfigDir = async (): Promise<void> => {
+    const dir = await window.api.invoke('select-folder')
+    if (!dir) return
+    setDrmConfig((prev) => ({ ...prev, cwd: dir }))
+    setDrmCheck(null)
+  }
+
+  const handleCheckDrm = async (): Promise<void> => {
+    setIsCheckingDrm(true)
+    try {
+      const result = (await window.api.invoke(
+        'drm-sidecar-check',
+        drmConfig
+      )) as DrmSidecarCheckResult
+      setDrmCheck(result)
+    } catch (error) {
+      console.error('Failed to check DRM configuration', error)
+    } finally {
+      setIsCheckingDrm(false)
     }
   }
 
@@ -851,6 +899,135 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             ></div>
           </div>
         </label>
+
+        {/* DRM Sidecar Card */}
+        <div className="p-8 bg-white/60 dark:bg-white/5 backdrop-blur-xl border border-gray-200 dark:border-white/10 rounded-4xl shadow-xl relative z-10">
+          <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-2 flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="2"
+                  d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+                ></path>
+              </svg>
+            </div>
+            {t.views.settings.drm.title}
+          </h3>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mb-6 max-w-2xl">
+            {t.views.settings.drm.subtitle}
+          </p>
+
+          <label className="flex items-center justify-between gap-4 mb-6 cursor-pointer">
+            <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+              {t.views.settings.drm.enable}
+            </span>
+            <div className="relative">
+              <input
+                type="checkbox"
+                className="sr-only"
+                checked={drmConfig.enabled}
+                onChange={(e) => setDrmConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
+              />
+              <div
+                className={`block w-12 h-7 rounded-full transition-all duration-300 ${drmConfig.enabled ? 'bg-rose-600 shadow-[0_0_12px_rgba(225,29,72,0.5)]' : 'bg-gray-300 dark:bg-gray-600'}`}
+              ></div>
+              <div
+                className={`absolute left-1 top-1 bg-white w-5 h-5 rounded-full transition-transform duration-300 ${drmConfig.enabled ? 'translate-x-5' : ''}`}
+              ></div>
+            </div>
+          </label>
+
+          {drmConfig.enabled && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="flex flex-col gap-2">
+                <label className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  {t.views.settings.drm.launcher}
+                </label>
+                <select
+                  value={drmConfig.launcher || 'docker'}
+                  onChange={(e) =>
+                    setDrmConfig((prev) => ({
+                      ...prev,
+                      launcher: e.target.value as 'python' | 'docker'
+                    }))
+                  }
+                  className="bg-white/50 dark:bg-black/40 border border-gray-200 dark:border-white/10 rounded-2xl p-3 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                >
+                  <option value="docker">{t.views.settings.drm.launcherDocker}</option>
+                  <option value="python">{t.views.settings.drm.launcherPython}</option>
+                </select>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <label className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  {(drmConfig.launcher || 'docker') === 'docker'
+                    ? t.views.settings.drm.image
+                    : t.views.settings.drm.pythonPath}
+                </label>
+                <input
+                  type="text"
+                  value={
+                    (drmConfig.launcher || 'docker') === 'docker'
+                      ? drmConfig.image || ''
+                      : drmConfig.pythonPath || ''
+                  }
+                  onChange={(e) =>
+                    setDrmConfig((prev) =>
+                      (prev.launcher || 'docker') === 'docker'
+                        ? { ...prev, image: e.target.value }
+                        : { ...prev, pythonPath: e.target.value }
+                    )
+                  }
+                  className="bg-white/50 dark:bg-black/40 border border-gray-200 dark:border-white/10 rounded-2xl p-3 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                />
+              </div>
+
+              <div className="flex flex-col gap-2 md:col-span-2">
+                <label className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  {t.views.settings.drm.configDir}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={drmConfig.cwd || ''}
+                    className="flex-1 bg-white/50 dark:bg-black/40 border border-gray-200 dark:border-white/10 rounded-2xl p-3 text-gray-900 dark:text-white text-sm"
+                  />
+                  <button
+                    onClick={handleSelectDrmConfigDir}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl transition-colors cursor-pointer text-sm"
+                  >
+                    {t.views.settings.drm.browse}
+                  </button>
+                </div>
+              </div>
+
+              <div className="md:col-span-2 flex flex-wrap items-center gap-3">
+                <button
+                  onClick={handleCheckDrm}
+                  disabled={isCheckingDrm}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-semibold rounded-xl transition-colors cursor-pointer text-sm"
+                >
+                  {isCheckingDrm ? t.views.settings.drm.testing : t.views.settings.drm.test}
+                </button>
+                {drmCheck &&
+                  (drmCheck.ok ? (
+                    <span className="text-xs text-emerald-600 dark:text-emerald-400">
+                      {t.views.settings.drm.ok}
+                      {drmCheck.keyfileFound ? ' keyfile.json' : ''}
+                      {drmCheck.deviceCount > 0 ? ` .wvd x${drmCheck.deviceCount}` : ''}
+                    </span>
+                  ) : (
+                    <span className="text-xs text-rose-600 dark:text-rose-400">
+                      {drmCheck.messages.join(' ')}
+                    </span>
+                  ))}
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Save Button */}
         <button
