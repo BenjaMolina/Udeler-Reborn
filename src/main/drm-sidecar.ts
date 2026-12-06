@@ -131,7 +131,19 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
     // Docker Desktop on Windows accepts forward slashes in volume specs and
     // rejects the backslashes of native paths.
     const mount = (p: string): string => p.replace(/\\/g, '/')
-    const args = ['run', '--rm', '--name', containerName(job.lectureId), '-e', 'UDEMY_TOKEN']
+    // The image keeps the engine package in /app. The config dir is the working
+    // directory (keyfile.json / devices / logs), so expose the package via
+    // PYTHONPATH to keep `python -m udemy_downloader` resolvable.
+    const args = [
+      'run',
+      '--rm',
+      '--name',
+      containerName(job.lectureId),
+      '-e',
+      'UDEMY_TOKEN',
+      '-e',
+      'PYTHONPATH=/app'
+    ]
     if (job.config.cwd) {
       args.push('-v', `${mount(job.config.cwd)}:/cfg`, '-w', '/cfg')
     }

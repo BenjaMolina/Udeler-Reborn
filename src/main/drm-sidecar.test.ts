@@ -118,6 +118,8 @@ describe('buildDrmInvocation (docker launcher)', () => {
       'udeler-drm-53851893',
       '-e',
       'UDEMY_TOKEN',
+      '-e',
+      'PYTHONPATH=/app',
       '-v',
       'C:/Work/python-home:/cfg',
       '-w',
