@@ -14,6 +14,8 @@ import {
   CurriculumItem,
   DownloadedFile,
   DownloadRequest,
+  DrmSidecarCheckResult,
+  DrmSidecarConfig,
   IntegrityIssue,
   SearchResult,
   VolumeRow
@@ -31,6 +33,7 @@ import {
   unregisterVolume
 } from './database/db'
 import { store } from './database/store'
+import { buildDefaultDrmConfig, validateDrmConfig } from './drm-sidecar'
 import {
   cancelDownload,
   deleteLectureFile,
@@ -425,6 +428,23 @@ app.whenReady().then(() => {
   registerSecureIpc('store-delete', (_event, key: string): void => {
     store.delete(key)
   })
+
+  registerSecureIpc('get-drm-config', (): DrmSidecarConfig => {
+    const defaults = buildDefaultDrmConfig(app.getPath('userData'))
+    const stored = store.get('drm_sidecar') as DrmSidecarConfig | undefined
+    return { ...defaults, ...(stored || {}) }
+  })
+
+  registerSecureIpc('set-drm-config', (_event, config: DrmSidecarConfig): void => {
+    store.set('drm_sidecar', config)
+  })
+
+  registerSecureIpc(
+    'drm-sidecar-check',
+    (_event, config: DrmSidecarConfig): DrmSidecarCheckResult => {
+      return validateDrmConfig(config)
+    }
+  )
 
   registerSecureIpc('get-storage-stats', (): number => {
     return getStorageStats()
@@ -1221,6 +1241,10 @@ app.whenReady().then(() => {
   } else if (!settings.downloadPath) {
     settings = { ...defaultSettings, ...settings, downloadPath: defaultPath }
     store.set('app_settings', settings)
+  }
+
+  if (!store.get('drm_sidecar')) {
+    store.set('drm_sidecar', buildDefaultDrmConfig(app.getPath('userData')))
   }
 
   if (settings.downloadPath) {

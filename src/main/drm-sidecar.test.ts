@@ -4,11 +4,13 @@ import * as path from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   buildCourseUrl,
+  buildDefaultDrmConfig,
   buildDrmInvocation,
   cleanupDir,
   findProducedFile,
   moveProducedFile,
   parseProgressLine,
+  validateDrmConfig,
   type DrmSidecarConfig
 } from './drm-sidecar'
 
@@ -182,6 +184,74 @@ describe('findProducedFile', () => {
     const root = makeTempDir()
     fs.writeFileSync(path.join(root, 'other [ID_999].mov'), 'video')
     expect(findProducedFile(root, 53851893)).toBeNull()
+  })
+})
+
+describe('buildDefaultDrmConfig', () => {
+  it('is disabled by default and points cwd at userData', () => {
+    const config = buildDefaultDrmConfig('C:/userData')
+    expect(config.enabled).toBe(false)
+    expect(config.launcher).toBe('docker')
+    expect(config.cwd).toBe('C:/userData')
+    expect(config.image).toBe('udemy-downloader-udemy-downloader:latest')
+  })
+})
+
+describe('validateDrmConfig', () => {
+  const base: DrmSidecarConfig = {
+    enabled: true,
+    launcher: 'docker',
+    image: 'udemy-downloader-udemy-downloader:latest',
+    cwd: ''
+  }
+
+  it('fails when no config folder is set', () => {
+    const result = validateDrmConfig(base)
+    expect(result.ok).toBe(false)
+    expect(result.configDirExists).toBe(false)
+    expect(result.messages.length).toBeGreaterThan(0)
+  })
+
+  it('passes with a keyfile.json in the config folder', () => {
+    const dir = makeTempDir()
+    fs.writeFileSync(path.join(dir, 'keyfile.json'), '{"kid":"key"}')
+    const result = validateDrmConfig({ ...base, cwd: dir })
+    expect(result.ok).toBe(true)
+    expect(result.keyfileFound).toBe(true)
+    expect(result.deviceCount).toBe(0)
+  })
+
+  it('passes with a .wvd device and no keyfile', () => {
+    const dir = makeTempDir()
+    fs.mkdirSync(path.join(dir, 'devices'))
+    fs.writeFileSync(path.join(dir, 'devices', 'device.wvd'), 'wvd')
+    const result = validateDrmConfig({ ...base, cwd: dir })
+    expect(result.ok).toBe(true)
+    expect(result.keyfileFound).toBe(false)
+    expect(result.deviceCount).toBe(1)
+  })
+
+  it('fails when the folder has neither keyfile nor device', () => {
+    const dir = makeTempDir()
+    const result = validateDrmConfig({ ...base, cwd: dir })
+    expect(result.ok).toBe(false)
+    expect(result.messages.some((m) => m.includes('No keyfile.json'))).toBe(true)
+  })
+
+  it('fails when the docker image is empty even with a keyfile', () => {
+    const dir = makeTempDir()
+    fs.writeFileSync(path.join(dir, 'keyfile.json'), '{}')
+    const result = validateDrmConfig({ ...base, image: '', cwd: dir })
+    expect(result.ok).toBe(false)
+    expect(result.messages.some((m) => m.includes('Docker image'))).toBe(true)
+  })
+
+  it('fails when the python launcher has no path', () => {
+    const dir = makeTempDir()
+    fs.writeFileSync(path.join(dir, 'keyfile.json'), '{}')
+    const result = validateDrmConfig({ ...base, launcher: 'python', pythonPath: '', cwd: dir })
+    expect(result.ok).toBe(false)
+    expect(result.messages.some((m) => m.includes('Python path'))).toBe(true)
   })
 })
 

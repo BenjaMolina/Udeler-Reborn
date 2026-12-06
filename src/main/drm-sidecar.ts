@@ -1,31 +1,84 @@
 import * as fs from 'fs'
 import * as path from 'path'
+import type { DrmSidecarCheckResult, DrmSidecarConfig } from '../preload/types/ipc-types'
+
+export type { DrmSidecarConfig } from '../preload/types/ipc-types'
 
 /**
- * Configuration for the DRM sidecar (Python udemy-downloader engine).
- *
- * Stored under the `drm_sidecar` key in electron-store. Feature is opt-in:
- * when `enabled` is false (or absent) the regular non-DRM download path is used
- * unchanged.
- *
- * Two launchers are supported:
- * - `python`: spawn `python -m udemy_downloader ...` directly. Requires the
- *   engine's runtime deps (pywidevine, ffmpeg, yt-dlp) on the host.
- * - `docker`: spawn `docker run ... <image> ...`. Uses the prebuilt image that
- *   already bundles python + ffmpeg + yt-dlp. `cwd` is mounted at /cfg so the
- *   engine finds `keyfile.json` / `devices/` there.
+ * Default sidecar configuration. Opt-in (`enabled: false`) so the regular
+ * non-DRM download path stays unchanged until the user configures it.
  */
-export interface DrmSidecarConfig {
-  enabled: boolean
-  launcher?: 'python' | 'docker'
-  /** Path to the python executable for the `python` launcher (default: "python"). */
-  pythonPath?: string
-  /** Docker image for the `docker` launcher. */
-  image?: string
-  /** Config dir containing keyfile.json / devices/. Used as cwd (python) or mounted at /cfg (docker). */
-  cwd?: string
-  /** Extra args appended to the python launcher after the standard ones. */
-  extraArgs?: string[]
+export function buildDefaultDrmConfig(userDataDir: string): DrmSidecarConfig {
+  return {
+    enabled: false,
+    launcher: 'docker',
+    image: 'udemy-downloader-udemy-downloader:latest',
+    pythonPath: 'python',
+    cwd: userDataDir
+  }
+}
+
+/**
+ * Validate that the configured launcher and config dir are usable. Read-only:
+ * inspects the filesystem only, never spawns the engine.
+ */
+export function validateDrmConfig(config: DrmSidecarConfig): DrmSidecarCheckResult {
+  const messages: string[] = []
+  const cwd = config.cwd?.trim() ?? ''
+  let configDirExists = false
+  let keyfileFound = false
+  let deviceCount = 0
+
+  if (!cwd) {
+    messages.push('Set a config folder that contains keyfile.json or devices/.')
+  } else if (!fs.existsSync(cwd)) {
+    messages.push(`Config folder does not exist: ${cwd}`)
+  } else {
+    try {
+      configDirExists = fs.statSync(cwd).isDirectory()
+    } catch {
+      configDirExists = false
+    }
+
+    if (configDirExists) {
+      const keyfile = path.join(cwd, 'keyfile.json')
+      try {
+        keyfileFound = fs.statSync(keyfile).isFile()
+      } catch {
+        keyfileFound = false
+      }
+
+      const devicesDir = path.join(cwd, 'devices')
+      try {
+        if (fs.statSync(devicesDir).isDirectory()) {
+          deviceCount = fs
+            .readdirSync(devicesDir)
+            .filter((file) => file.toLowerCase().endsWith('.wvd')).length
+        }
+      } catch {
+        deviceCount = 0
+      }
+
+      if (!keyfileFound && deviceCount === 0) {
+        messages.push('No keyfile.json and no .wvd device found in the config folder.')
+      }
+    }
+  }
+
+  const launcher = config.launcher ?? 'docker'
+  if (launcher === 'docker') {
+    if (!config.image?.trim()) messages.push('Docker image is empty.')
+  } else if (!config.pythonPath?.trim()) {
+    messages.push('Python path is empty.')
+  }
+
+  return {
+    ok: messages.length === 0,
+    configDirExists,
+    keyfileFound,
+    deviceCount,
+    messages
+  }
 }
 
 export interface DrmJob {

@@ -118,6 +118,28 @@ export interface DownloadRequest {
   courseUrl?: string
 }
 
+/** Opt-in configuration for the Python DRM sidecar. Stored under the `drm_sidecar` key. */
+export interface DrmSidecarConfig {
+  enabled: boolean
+  launcher?: 'python' | 'docker'
+  /** Path to the python executable for the `python` launcher (default: "python"). */
+  pythonPath?: string
+  /** Docker image for the `docker` launcher. */
+  image?: string
+  /** Config dir containing keyfile.json / devices/. Mounted at /cfg for docker. */
+  cwd?: string
+  /** Extra args appended to the python launcher after the standard ones. */
+  extraArgs?: string[]
+}
+
+export interface DrmSidecarCheckResult {
+  ok: boolean
+  configDirExists: boolean
+  keyfileFound: boolean
+  deviceCount: number
+  messages: string[]
+}
+
 export interface SubtitleTrack {
   label: string
   srcLang: string
@@ -296,6 +318,9 @@ export interface IpcChannels {
   'store-get': { args: [key: string]; returns: unknown }
   'store-set': { args: [key: string, value: unknown]; returns: void }
   'store-delete': { args: [key: string]; returns: void }
+  'get-drm-config': { args: []; returns: DrmSidecarConfig }
+  'set-drm-config': { args: [config: DrmSidecarConfig]; returns: void }
+  'drm-sidecar-check': { args: [config: DrmSidecarConfig]; returns: DrmSidecarCheckResult }
   'get-storage-stats': { args: []; returns: number }
   'run-garbage-collector': {
     args: []
