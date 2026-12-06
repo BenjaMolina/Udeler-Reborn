@@ -1,6 +1,6 @@
 # Plan: Integrar descarga DRM en Udeler-Reborn (sidecar Python)
 
-> **Estado:** spike pasos 1–2 completos (sidecar + `spawn` validado). Pendiente: progreso fino, config en `userData`, empaquetado.
+> **Estado:** spike pasos 1–4 completos (sidecar + `spawn` validado + config/UI + progreso por fase). Pendiente: cancel E2E en GUI y empaquetado PyInstaller.
 > **Fecha:** 2026-12-05
 > **Repos involucrados:**
 > - UI / producto: `BenjaMolina/Udeler-Reborn` (branch `custom`) — Electron + TypeScript.
@@ -178,9 +178,9 @@ En Settings: importar `keyfile.json` / cargar un `.wvd`. Fase 1 puede apuntar a 
   - [x] Python: token por env `UDEMY_TOKEN` (nunca argv) en `main.py`.
   - [x] Tests (`drm-sidecar.test.ts`, 14) + `typecheck` + `lint` + suite completa (63) OK.
   - [x] Invocación docker real validada (`-e UDEMY_TOKEN`, `-o /out`, `--lecture-id`, `--filename`): `smoke [ID_53851893].mov` = 103,440,141 bytes.
-  - [ ] Progreso fino por fase (hoy 0→100; `parseProgressLine` queda listo pero el motor aún no emite líneas `PROGRESS:`).
-- [ ] Spike paso 3 — progreso + cancel
-- [ ] Spike paso 4 — config keys/device en `userData`
+  - [x] Progreso por fase: el motor emite `PROGRESS:{"phase","percent"}` (download 5/55 → license 65 → mux 80/95 → done 100) y `download.ts` lo reenvía al canal `download-progress`. Validado con corrida docker real.
+- [x] Spike paso 3 — progreso + cancel
+- [x] Spike paso 4 — config keys/device en `userData`
 - [ ] Spike paso 5 — empaquetado PyInstaller + extraResources
 
 ### Registro
@@ -188,5 +188,7 @@ En Settings: importar `keyfile.json` / cargar un `.wvd`. Fase 1 puede apuntar a 
 - **2026-12-05 — Paso 1 (código).** Se agregaron `--lecture-id` (filtra por `lecture["id"]` en `process_parsed_content`) y `--filename` (override del nombre de salida). Ambos son opt-in: sin los flags, el flujo de curso completo no cambia. Verificado con `py_compile` y con el parseo de `--help`.
 - **2026-12-05 — Fork + Docker.** Fork creado: `BenjaMolina/udemy-downloader` (`origin`), `upstream` = `Puyodead1/udemy-downloader`, branch `custom`. Imagen Docker construida OK (`docker compose build`) con deps + `ffmpeg` + `aria2`; verificado que `python -m udemy_downloader --help` dentro del contenedor muestra `--lecture-id`/`--filename`.
 - **2026-12-05 — Verificación de flujo DRM.** Confirmado en código (`Udemy.py`): `lecture_id_filter` (1138–1142) saltea lectures no coincidentes; `filename_override` (1186–1190) define `lecture_path`; `handle_segments` hace `temp_output_path.rename(output_path)` (1735), así que el override llega al archivo final tras descifrar/mergear. Sin bug de naming.
+- **2026-12-05 - Paso 4 (config + UI).** Se movio `DrmSidecarConfig` a `src/preload/types/ipc-types.d.ts` y se agrego `DrmSidecarCheckResult`. Tres canales IPC nuevos con manifiesto en `security/audit.ts`: `get-drm-config` (merge de defaults + store), `set-drm-config`, `drm-sidecar-check` (validacion read-only de config dir). `buildDefaultDrmConfig(userDataDir)` siembra `drm_sidecar` deshabilitado al arranque; `validateDrmConfig` reporta configDirExists/keyfileFound/deviceCount/messages. SettingsTab suma tarjeta DRM (toggle, launcher docker/python, imagen o pythonPath, selector de carpeta, boton Test) integrada en dirty/save/reset. i18n en `EnglishUS.ts`. Tests: +8 (71 verdes). Commits `8b4d348` y `43a8ada` en `feat/drm-sidecar-config`.
+- **2026-12-05 - Paso 3 (progreso + bugfix docker).** `utils.emit_progress()` imprime `PROGRESS:{"phase","percent"}` (flush); `Udemy.handle_segments` emite download 5/55, license 65, mux 80/95, done 100. Corrida docker real con config dir temporal: los 6 marcadores llegaron por stdout y el archivo final fue `progress [ID_53851893].mov` = 103,440,141 bytes. **Bug encontrado:** `-w /cfg` rompia `python -m udemy_downloader` cuando el config dir no contiene el paquete (el test previo lo enmascaraba usando el repo como config dir); se agrego `-e PYTHONPATH=/app` a la invocacion docker y su assert en tests. Cancel sigue siendo kill del child (`activeSidecars`).
 - **2026-12-05 — Spike paso 2 (enganche) OK.** `src/main/drm-sidecar.ts` (helpers puros, sin Electron) + rama DRM opt-in en `download.ts` (`drm_sidecar.enabled` en el store, `req.type === 'Video'`, señal `media_sources` DASH o sin `downloadUrl`). Launcher configurable `python`/`docker`; token solo por env `UDEMY_TOKEN`. `DownloadRequest.courseUrl` sale de `course.url` (slug) y se hace absoluto en `index.ts` (`buildCourseUrl` cae al id numérico si falta). Verificado: `npm run typecheck`, `lint`, suite 63 tests (14 nuevos), y corrida docker real con la forma exacta de `buildDrmInvocation` (token por env, sin `-b`) → `smoke [ID_53851893].mov` = 103,440,141 bytes. Nota: el launcher `python` local no corre (faltan `pywidevine`/`ffmpeg`); `docker` es el path validado hoy. Pendiente: progreso por fase y cancel E2E dentro de la app.
 - **2026-12-05 — Corrida real (Spike paso 1) OK.** Con `.env` (Bearer + Course URL) y `keyfile.json` (1 key, sin `.wvd`), `docker compose run … --lecture-id 53851893 --filename "spike [ID_53851893].mov"` descargó, desencriptó y muxeó: `1 downloaded, 0 failed`. Salida: `output/object-oriented-programming-concepts-in-salesforce-apex/01 - …/spike [ID_53851893].mov` (98.65 MB, `ffprobe`: h264 + aac, 557.25 s). **Decisivo resuelto:** el KID del `keyfile.json` coincidió con el PSSH → no se necesitó `.wvd` ni license request. Próximo: Spike paso 2 (`spawn` desde `download.ts`).
