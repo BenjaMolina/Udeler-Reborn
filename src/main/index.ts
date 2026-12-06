@@ -614,10 +614,18 @@ app.whenReady().then(() => {
         finalDownloadPath = courseVolume.rootPath
       }
 
+      const baseUrl = subdomain ? `https://${subdomain}.udemy.com` : 'https://www.udemy.com'
+      const courseUrl = req.courseUrl
+        ? req.courseUrl.startsWith('http')
+          ? req.courseUrl
+          : `${baseUrl}${req.courseUrl}`
+        : undefined
+
       const fullRequest: DownloadRequest = {
         ...req,
         token,
         subdomain,
+        courseUrl,
         downloadPath: finalDownloadPath,
         videoQuality: settings.videoQuality || 'Auto',
         skipAttachments: settings.skipAttachments ?? false,

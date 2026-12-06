@@ -1,0 +1,192 @@
+# Plan: Integrar descarga DRM en Udeler-Reborn (sidecar Python)
+
+> **Estado:** spike pasos 1–2 completos (sidecar + `spawn` validado). Pendiente: progreso fino, config en `userData`, empaquetado.
+> **Fecha:** 2026-12-05
+> **Repos involucrados:**
+> - UI / producto: `BenjaMolina/Udeler-Reborn` (branch `custom`) — Electron + TypeScript.
+> - Motor DRM reusado: `Ordico/udemy-downloader` — Python + `pywidevine` + `ffmpeg` + `yt-dlp`.
+
+---
+
+## 1. Contexto y problema
+
+Udeler-Reborn descarga cursos de Udemy con una UI buena (biblioteca, búsqueda, cola, progreso), pero **no soporta contenido DRM/Widevine**. En lectures DRM escribe el **manifiesto DASH (`<MPD>` XML)** como si fuera el video, produciendo archivos de ~8–9 KB con extensión `.mov` que no reproducen.
+
+Evidencia: `download.ts` lanza `'No download URL found for this asset. It might be DRM protected.'` y la cola saltea lectures DRM. El archivo descargado empieza con `<?xml ... <MPD ... mediaPresentationDuration="PT9M17.267S">` (manifiesto, no video).
+
+El `udemy-downloader` de Python **sí** desencripta DRM: descarga tracks cifrados, obtiene la key (keyfile o `pywidevine` con device `.wvd`) y desencripta + muxea con `ffmpeg -decryption_key`.
+
+## 2. Decisión de arquitectura
+
+**No portar el DRM a TypeScript.** Extender Udeler-Reborn para que, **solo en lectures DRM**, invoque el motor Python como **sidecar** (subproceso).
+
+Razones:
+- Reutiliza dos sistemas ya probados (UI Electron + DRM Python) en vez de reconstruir uno.
+- La complejidad real (CDM Widevine, PSSH, `ffmpeg`) ya está resuelta en Python.
+- El motor de cola/progreso/cancel de Udeler ya existe; solo hay que alimentarlo.
+- En fase 2, el sidecar se empaqueta como `.exe` con PyInstaller → el usuario final **no** necesita Python instalado.
+
+## 3. Flujo
+
+```
+Electron (download.ts)
+   │  detecta DRM (course_is_drmed / media_sources / sin download_urls.Video)
+   ▼
+spawn  python drm_sidecar ...   (cwd = config dir con keyfile.json + devices/)
+   │     1. baja tracks cifrados (yt-dlp)        ── reusa handle_segments
+   │     2. saca PSSH/KID                         ── reusa extract_pssh
+   │     3. obtiene key (keyfile o .wvd CDM)      ── reusa load_keys + pywidevine
+   │     4. ffmpeg -decryption_key → mux          ── reusa mux_process
+   ▼
+escribe  <targetDir>/<cleanLecture>.mov   (contiene "[ID_<lectureId>]")
+   │     + líneas PROGRESS:{json} por stdout
+   ▼
+Electron → send('download-progress', …) → cola/UI → Library lo detecta
+```
+
+## 4. Piezas de implementación
+
+### 4.1 Sidecar Python (cirugía mínima)
+
+El `main()` actual procesa **todo el curso**. Agregar dos flags para invocar **un lecture**:
+
+- `--lecture-id <id>` → filtra `parsed_data` a ese lecture y procesa solo ese.
+- `--filename <nombre>` → controla el nombre exacto de salida.
+
+Con eso se reusa `process_lecture()` → `handle_segments()` → `mux_process()` sin reescribir DRM (~30–50 líneas nuevas).
+
+**Gotchas verificados:**
+- `home_dir = Path(os.getcwd())` (`Udemy.py:119`). `keyfile.json` y `devices/*.wvd` se resuelven **relativos al CWD del subproceso**. El sidecar **debe** spawnearse con `cwd` = carpeta de config que contenga `keyfile.json` y `devices/<nombre>.wvd`.
+- `--device` es un **nombre**, no un path: resuelve `devices/<nombre>.wvd` (`Udemy.py:175`).
+
+**Contrato sugerido:**
+
+```
+python drm_sidecar.py \
+  --course-url "https://www.udemy.com/course/..." \
+  --lecture-id 53851893 \
+  --out "C:\Users\...\Downloads\Udeler\Master Salesforce...\01 - Salesforce..." \
+  --filename "01 - What is Salesforce (10m) [ID_53851893].mov" \
+  --device miDevice
+# cwd = .../python-home   (contiene keyfile.json + devices/miDevice.wvd)
+# env: UDEMY_TOKEN=<bearer>
+```
+
+Salida por stdout: `PROGRESS:{"phase":"segments","pct":42}`, `PROGRESS:{"phase":"license"}`, `PROGRESS:{"phase":"muxing","pct":90}`, etc.
+
+### 4.2 `download.ts` (el enganche)
+
+Hechos confirmados:
+- Nombre final armado en `processDownload` (`download.ts:370`) como `<NN> - <título> (Xm) [ID_<id>]`, dentro de `targetDir = resolveChapterDir(...)` (`download.ts:373`).
+- El scanner de Library matchea por regex `\[ID_(\d+)\]\.[^.]+$` (`download.ts:809`). **El archivo DEBE terminar en `[ID_<lectureId>].<ext>`** para aparecer.
+- Ya existe el canal `webContents.send('download-progress', …)` (`download.ts:662`).
+
+Cambios:
+1. Antes del path actual de `download_urls`, si el asset es DRM → rama `downloadDrmLecture()`.
+2. `spawn(pythonExe, args, { cwd: configDir, env: {...process.env, UDEMY_TOKEN: token} })`.
+3. Parsear `PROGRESS:` de stdout → emitir por el canal existente (misma forma que ya usa la UI).
+4. Cancel/pausa → matar el child process (la cola ya tiene esas acciones).
+5. Al terminar, verificar que existe `[ID_<id>].<ext>` en `targetDir` → éxito; si no → panel de fallidos/retry ya existente.
+
+> Implementado con **launcher configurable** (`python` | `docker`) leyendo `drm_sidecar` del store. El MVP reporta progreso grueso (0 → 100); el parser `PROGRESS:` ya está listo para cuando el motor emita fases.
+
+### 4.3 Autenticación
+
+El token ya vive en la app y se usa en `getHeaders` (`udemy.ts:89`). Se lee del `store` y se pasa al sidecar **por variable de entorno** (no por argv, para no exponerlo en la lista de procesos).
+
+### 4.4 Keys / device (config)
+
+Carpeta de config bajo `app.getPath('userData')`:
+- `keyfile.json` (KID → key).
+- `devices/*.wvd`.
+
+En Settings: importar `keyfile.json` / cargar un `.wvd`. Fase 1 puede apuntar a la carpeta del repo Python para no bloquear el spike.
+
+### 4.5 Empaquetado (fase 2)
+
+- Sidecar con **PyInstaller/Nuitka → un único `drm_sidecar.exe`** (sin runtime Python en la máquina del usuario).
+- `ffmpeg` y `yt-dlp` como `extraResources` en `electron-builder.yml`.
+- Resolver rutas de los binarios según `process.resourcesPath` en producción vs. dev.
+
+## 5. Referencias verificadas (para no re-explorar)
+
+| Qué | Dónde |
+|---|---|
+| `home_dir`, `devices_dir`, `key_file_path` | `udemy_downloader/Udemy.py:119-124` |
+| Carga de device `.wvd` | `Udemy.py:175-182` |
+| `handle_segments` (tracks cifrados + key + mux) | `Udemy.py:1567` |
+| `mux_process` (`-decryption_key`) | `Udemy.py:1788` |
+| `load_keys` / `save_keys` | `Udemy.py:2070` / `2080` |
+| `extract_pssh` | `udemy_downloader/utils.py:35` |
+| CLI `main()` / `--device` | `udemy_downloader/main.py:40` / `:208` |
+| `processDownload`, nombre de archivo, `targetDir` | `src/main/download.ts:365`, `:370`, `:373` |
+| Canal de progreso | `download.ts:662` (`download-progress`) |
+| Regex del scanner Library | `download.ts:809` (`\[ID_(\d+)\]\.[^.]+$`) |
+| `getHeaders` (auth) | `src/main/udemy.ts:89` |
+| Currículum con `course_is_drmed` / `media_sources` | `udemy.ts:208` |
+| `resolveChapterDir` / `sanitizeName` | `src/main/download-paths.ts` |
+
+## 6. Secuencia del spike (MVP)
+
+1. **Sidecar solo:** agregar `--lecture-id` y `--filename` al Python; probar por consola sobre **un** lecture de Salesforce (ej. `53851893`) → obtener un `.mov` reproducible. *Esto valida keys/CDM/ffmpeg, lo riesgoso.*
+2. **Enganche:** cablear `spawn` en `download.ts` detrás de un flag, para ese mismo lecture.
+3. **Progreso + cancel** en la cola.
+4. **Config** de keys/device desde `userData` + UI en Settings.
+5. **Empaquetado:** PyInstaller + `extraResources`.
+
+> El paso 1 decide todo: si el Python produce el `.mov` correcto para ese ID, el resto es plomería.
+
+## 7. Criterios de aceptación (del MVP)
+
+- [x] Un lecture DRM de prueba produce un archivo reproducible con `[ID_<id>]` (spike: `spike [ID_53851893].mov`, 98.65 MB, h264+aac). El prefijo `<NN> - <título>` lo definirá el sidecar al invocarlo.
+- [ ] El archivo aparece en la Library (matchea `\[ID_(\d+)\]\.[^.]+$`).
+- [ ] La cola muestra progreso (fases: segments → license → muxing).
+- [ ] Cancelar desde la UI detiene el subproceso.
+- [ ] Un fallo (sin key / sin device) cae en el panel de fallidos con retry.
+- [ ] No se descargan ni afectan los lectures no-DRM (siguen por el path actual).
+- [x] El token no aparece en la línea de comandos del proceso. (Validado: env `UDEMY_TOKEN`; `docker run -e UDEMY_TOKEN` sin valor.)
+
+## 8. Riesgos y caveats
+
+- **Sin key o `.wvd` válido no hay desencriptado.** La vía `keyfile.json` es más estable que el license request con `--device`.
+- El endpoint de licencias de Udemy puede cambiar (vía `--device` es la más frágil).
+- `ffmpeg` **no** está en el PATH hoy (verificado) → instalar/empaquetar.
+- `yt-dlp` sí está instalado y Python 3.11.9 presente (entorno de desarrollo actual).
+- Mismo terreno legal/ToS de siempre (descargar cursos va contra los ToS de Udemy).
+- Fase 2 (empaquetado multiplataforma) es el verdadero costo: bundle, rutas, firma, notarización macOS, antivirus Windows.
+
+## 9. Decisiones pendientes / preguntas abiertas
+
+- ¿Un único `drm_sidecar.py` nuevo, o extender `main.py` con los flags y llamar `python -m udemy_downloader`? (recomendado: extender `main.py`).
+- ¿El sidecar recibe `--course-url` o `--course-id` + portal? Definir con qué datos ya cuenta Electron.
+- Formato exacto de `PROGRESS:` (JSON por línea) y fases a mapear a la UI.
+- ¿Contenedor de salida `.mov` (como hoy) o `.mp4`? Mantener `.mov` para no romper el scanner.
+- Ubicación de la config de keys/device en `userData`.
+
+## 10. Progreso
+
+> Actualizado: 2026-12-05
+
+- [x] Spike paso 1 — sidecar produce `.mov` reproducible para `53851893`
+  - [x] `--lecture-id` y `--filename` agregados a `main.py` / `Udemy.py` (opt-in; flujo de curso completo intacto).
+  - [x] Parseo de flags verificado (`--help` exit 0) y `py_compile` OK.
+  - [x] Corrida real end-to-end OK (Docker + token + `keyfile.json`, sin `.wvd`): `spike [ID_53851893].mov` = 98.65 MB, `ffprobe` h264+aac, 557.25 s.
+- [x] Spike paso 2 — `spawn` desde `download.ts`
+  - [x] `src/main/drm-sidecar.ts` (helpers puros: config, URL, invocación `python`/`docker`, parseo de progreso, búsqueda/movida del archivo).
+  - [x] `download.ts`: rama DRM opt-in (`drm_sidecar.enabled`), `downloadDrmLecture()` con `spawn`, emisión al canal `download-progress` existente y cancel por kill del sidecar.
+  - [x] `DownloadRequest.courseUrl` poblado desde `course.url` (slug) en el renderer y resuelto a URL absoluta en `index.ts`; fallback al id numérico.
+  - [x] Python: token por env `UDEMY_TOKEN` (nunca argv) en `main.py`.
+  - [x] Tests (`drm-sidecar.test.ts`, 14) + `typecheck` + `lint` + suite completa (63) OK.
+  - [x] Invocación docker real validada (`-e UDEMY_TOKEN`, `-o /out`, `--lecture-id`, `--filename`): `smoke [ID_53851893].mov` = 103,440,141 bytes.
+  - [ ] Progreso fino por fase (hoy 0→100; `parseProgressLine` queda listo pero el motor aún no emite líneas `PROGRESS:`).
+- [ ] Spike paso 3 — progreso + cancel
+- [ ] Spike paso 4 — config keys/device en `userData`
+- [ ] Spike paso 5 — empaquetado PyInstaller + extraResources
+
+### Registro
+
+- **2026-12-05 — Paso 1 (código).** Se agregaron `--lecture-id` (filtra por `lecture["id"]` en `process_parsed_content`) y `--filename` (override del nombre de salida). Ambos son opt-in: sin los flags, el flujo de curso completo no cambia. Verificado con `py_compile` y con el parseo de `--help`.
+- **2026-12-05 — Fork + Docker.** Fork creado: `BenjaMolina/udemy-downloader` (`origin`), `upstream` = `Puyodead1/udemy-downloader`, branch `custom`. Imagen Docker construida OK (`docker compose build`) con deps + `ffmpeg` + `aria2`; verificado que `python -m udemy_downloader --help` dentro del contenedor muestra `--lecture-id`/`--filename`.
+- **2026-12-05 — Verificación de flujo DRM.** Confirmado en código (`Udemy.py`): `lecture_id_filter` (1138–1142) saltea lectures no coincidentes; `filename_override` (1186–1190) define `lecture_path`; `handle_segments` hace `temp_output_path.rename(output_path)` (1735), así que el override llega al archivo final tras descifrar/mergear. Sin bug de naming.
+- **2026-12-05 — Spike paso 2 (enganche) OK.** `src/main/drm-sidecar.ts` (helpers puros, sin Electron) + rama DRM opt-in en `download.ts` (`drm_sidecar.enabled` en el store, `req.type === 'Video'`, señal `media_sources` DASH o sin `downloadUrl`). Launcher configurable `python`/`docker`; token solo por env `UDEMY_TOKEN`. `DownloadRequest.courseUrl` sale de `course.url` (slug) y se hace absoluto en `index.ts` (`buildCourseUrl` cae al id numérico si falta). Verificado: `npm run typecheck`, `lint`, suite 63 tests (14 nuevos), y corrida docker real con la forma exacta de `buildDrmInvocation` (token por env, sin `-b`) → `smoke [ID_53851893].mov` = 103,440,141 bytes. Nota: el launcher `python` local no corre (faltan `pywidevine`/`ffmpeg`); `docker` es el path validado hoy. Pendiente: progreso por fase y cancel E2E dentro de la app.
+- **2026-12-05 — Corrida real (Spike paso 1) OK.** Con `.env` (Bearer + Course URL) y `keyfile.json` (1 key, sin `.wvd`), `docker compose run … --lecture-id 53851893 --filename "spike [ID_53851893].mov"` descargó, desencriptó y muxeó: `1 downloaded, 0 failed`. Salida: `output/object-oriented-programming-concepts-in-salesforce-apex/01 - …/spike [ID_53851893].mov` (98.65 MB, `ffprobe`: h264 + aac, 557.25 s). **Decisivo resuelto:** el KID del `keyfile.json` coincidió con el PSSH → no se necesitó `.wvd` ni license request. Próximo: Spike paso 2 (`spawn` desde `download.ts`).

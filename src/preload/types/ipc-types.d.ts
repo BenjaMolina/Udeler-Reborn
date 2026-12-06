@@ -114,6 +114,8 @@ export interface DownloadRequest {
   timeEstimation?: number
   maxKbps?: number
   subdomain?: string
+  /** Relative course URL (e.g. /course/slug/) used to build the DRM sidecar course URL. */
+  courseUrl?: string
 }
 
 export interface SubtitleTrack {

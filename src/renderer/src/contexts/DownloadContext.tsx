@@ -227,6 +227,7 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
 
     const request = {
       courseId: course.id,
+      courseUrl: course.url,
       courseTitle: course.title,
       chapterTitle: chapterTitle || 'Uncategorized',
       chapterIndex,

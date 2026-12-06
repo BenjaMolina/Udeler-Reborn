@@ -1,3 +1,5 @@
+import { spawn } from 'child_process'
+import type { ChildProcess } from 'child_process'
 import * as crypto from 'crypto'
 import { BrowserWindow, net } from 'electron'
 import * as fs from 'fs'
@@ -9,6 +11,14 @@ import { z } from 'zod'
 import { AppSettings, DownloadRequest } from '../preload/types/ipc-types'
 import { addReclaimedBytes, checkBlobExists, insertBlob, recordLectureLink } from './database/db'
 import { store } from './database/store'
+import {
+  buildDrmInvocation,
+  cleanupDir,
+  findProducedFile,
+  moveProducedFile,
+  parseProgressLine,
+  type DrmSidecarConfig
+} from './drm-sidecar'
 import {
   computeLectureRetryDelayMs,
   getMaxLectureFetchAttempts,
@@ -24,6 +34,7 @@ const activeStreams = new Map<
   { req: ClientRequest; file: fs.WriteStream; filePath: string }
 >()
 const canceledDownloads = new Set<number>()
+const activeSidecars = new Map<number, ChildProcess>()
 const REQUEST_TIMEOUT_MS = 30_000
 
 function electronNetRequest(
@@ -362,6 +373,113 @@ async function fetchLectureAsset(
   }
 }
 
+async function downloadDrmLecture(
+  req: DownloadRequest,
+  targetDir: string,
+  cleanLecture: string,
+  config: DrmSidecarConfig
+): Promise<string> {
+  const outDir = path.join(req.downloadPath, '.drm-tmp', String(req.lectureId))
+  fs.mkdirSync(outDir, { recursive: true })
+
+  const filename = `${cleanLecture}.mov`
+  const invocation = buildDrmInvocation({
+    courseId: req.courseId,
+    lectureId: req.lectureId,
+    subdomain: req.subdomain,
+    courseUrl: req.courseUrl,
+    token: req.token,
+    filename,
+    outDir,
+    config
+  })
+
+  const sendProgress = (percentage: number, speed = 0): void => {
+    const mainWindow = BrowserWindow.getAllWindows()[0]
+    if (mainWindow) {
+      mainWindow.webContents.send('download-progress', {
+        lectureId: req.lectureId,
+        percentage,
+        speed
+      })
+    }
+  }
+
+  return await new Promise<string>((resolve, reject): void => {
+    if (canceledDownloads.has(req.lectureId)) {
+      cleanupDir(outDir)
+      resolve('USER_CANCELED')
+      return
+    }
+
+    const child = spawn(invocation.command, invocation.args, {
+      cwd: invocation.cwd,
+      env: invocation.env,
+      windowsHide: true
+    })
+    activeSidecars.set(req.lectureId, child)
+    sendProgress(0)
+
+    let stdoutBuffer = ''
+    child.stdout?.setEncoding('utf8')
+    child.stdout?.on('data', (chunk: string) => {
+      stdoutBuffer += chunk
+      const lines = stdoutBuffer.split(/\r?\n/)
+      stdoutBuffer = lines.pop() ?? ''
+      for (const line of lines) {
+        const progress = parseProgressLine(line)
+        if (progress && typeof progress.percent === 'number') sendProgress(progress.percent)
+      }
+    })
+
+    let stderrTail = ''
+    child.stderr?.setEncoding('utf8')
+    child.stderr?.on('data', (chunk: string) => {
+      stderrTail = (stderrTail + chunk).slice(-4000)
+      for (const line of chunk.split(/\r?\n/)) {
+        const progress = parseProgressLine(line)
+        if (progress && typeof progress.percent === 'number') sendProgress(progress.percent)
+      }
+    })
+
+    child.on('error', (err: Error): void => {
+      activeSidecars.delete(req.lectureId)
+      cleanupDir(outDir)
+      reject(err)
+    })
+
+    child.on('close', (code: number | null): void => {
+      activeSidecars.delete(req.lectureId)
+      if (canceledDownloads.has(req.lectureId)) {
+        cleanupDir(outDir)
+        resolve('USER_CANCELED')
+        return
+      }
+      if (code !== 0) {
+        cleanupDir(outDir)
+        reject(new Error(`DRM sidecar exited with code ${code}. ${stderrTail.trim().slice(-500)}`))
+        return
+      }
+      const produced = findProducedFile(outDir, req.lectureId)
+      if (!produced) {
+        cleanupDir(outDir)
+        reject(new Error('DRM sidecar finished but produced no output file'))
+        return
+      }
+      try {
+        const destination = path.join(targetDir, filename)
+        moveProducedFile(produced, destination)
+        cleanupDir(outDir)
+        sendProgress(100)
+        resolve(destination)
+      } catch (err) {
+        cleanupDir(outDir)
+        reject(err instanceof Error ? err : new Error(String(err)))
+      }
+    })
+  })
+}
+
 export async function processDownload(req: DownloadRequest): Promise<string> {
   canceledDownloads.delete(req.lectureId)
 
@@ -578,6 +696,17 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
 
   if (asset.filename) {
     fileExtension = path.extname(asset.filename) || fileExtension
+  }
+
+  // DRM lectures expose a Widevine DASH manifest in media_sources instead of a
+  // directly downloadable file (same signal the Python engine uses). When the
+  // opt-in sidecar is enabled, hand the lecture to the Python engine.
+  const drmConfig = store.get('drm_sidecar') as DrmSidecarConfig | undefined
+  const isDashDrm =
+    asset.media_sources?.some((source) => source.type === 'application/dash+xml') ?? false
+
+  if (drmConfig?.enabled && req.type === 'Video' && (isDashDrm || !downloadUrl)) {
+    return await downloadDrmLecture(req, targetDir, cleanLecture, drmConfig)
   }
 
   if (!downloadUrl)
@@ -823,6 +952,17 @@ export function scanExistingDownloads(
 
 export function cancelDownload(lectureId: number): boolean {
   canceledDownloads.add(lectureId)
+
+  const sidecar = activeSidecars.get(lectureId)
+  if (sidecar) {
+    try {
+      sidecar.kill()
+    } catch {
+      // Ignore kill errors on an already-closed process
+    }
+    activeSidecars.delete(lectureId)
+    return true
+  }
 
   const active = activeStreams.get(lectureId)
   if (active) {
