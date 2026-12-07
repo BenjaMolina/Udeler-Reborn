@@ -335,8 +335,14 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
     }
   }
 
+  const isDrmSidecarEnabled = async (): Promise<boolean> => {
+    const config = (await window.api.invoke('get-drm-config')) as { enabled?: boolean } | undefined
+    return Boolean(config?.enabled)
+  }
+
   const loadCourseDiskAndDrmState = async (
-    course: Course
+    course: Course,
+    allowDrm = false
   ): Promise<{
     localDiskState: Record<number, string>
     drmState: Record<string, boolean>
@@ -357,7 +363,7 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
       }
     }
     for (const [idStr, isDrm] of Object.entries(drmState)) {
-      if (isDrm) {
+      if (isDrm && !allowDrm && localDiskState[parseInt(idStr, 10)] !== 'success') {
         hydratedStatuses[parseInt(idStr, 10)] = 'drm'
       }
     }
@@ -408,7 +414,11 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
       }
     }
 
-    const { localDiskState, drmState, hydratedStatuses } = await loadCourseDiskAndDrmState(course)
+    const allowDrm = await isDrmSidecarEnabled()
+    const { localDiskState, drmState, hydratedStatuses } = await loadCourseDiskAndDrmState(
+      course,
+      allowDrm
+    )
     mergeHydratedStatuses(hydratedStatuses)
 
     let trackingTitle = currentChapterTitle
@@ -439,7 +449,8 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
           memoryStatus: downloadProgress[item.id],
           diskStatus: localDiskState[item.id],
           isDrm: Boolean(drmState[String(item.id)]),
-          isAlreadyQueued
+          isAlreadyQueued,
+          allowDrm
         })
       ) {
         continue
@@ -505,10 +516,14 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
 
     const newTasks: typeof downloadQueue.current = []
     const mergedHydratedStatuses: Record<number, string> = {}
+    const allowDrm = await isDrmSidecarEnabled()
 
     for (const entry of courseList) {
       const { course, curriculum } = entry
-      const { localDiskState, drmState, hydratedStatuses } = await loadCourseDiskAndDrmState(course)
+      const { localDiskState, drmState, hydratedStatuses } = await loadCourseDiskAndDrmState(
+        course,
+        allowDrm
+      )
       Object.assign(mergedHydratedStatuses, hydratedStatuses)
 
       let trackingTitle = 'Uncategorized'
@@ -536,7 +551,8 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
             memoryStatus: downloadProgress[item.id],
             diskStatus: localDiskState[item.id],
             isDrm: Boolean(drmState[String(item.id)]),
-            isAlreadyQueued
+            isAlreadyQueued,
+            allowDrm
           })
         ) {
           continue

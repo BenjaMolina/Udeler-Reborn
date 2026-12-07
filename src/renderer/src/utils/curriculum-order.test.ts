@@ -70,6 +70,51 @@ describe('curriculum-order', () => {
       expect(shouldSkipLectureForQueue({ isDrm: false, isAlreadyQueued: true })).toBe(true)
     })
 
+    it('does not skip DRM lectures when the DRM sidecar is enabled', () => {
+      expect(
+        shouldSkipLectureForQueue({
+          memoryStatus: 'drm',
+          isDrm: true,
+          isAlreadyQueued: false,
+          allowDrm: true
+        })
+      ).toBe(false)
+      expect(
+        shouldSkipLectureForQueue({
+          memoryStatus: undefined,
+          isDrm: true,
+          isAlreadyQueued: false,
+          allowDrm: true
+        })
+      ).toBe(false)
+    })
+
+    it('still skips completed, on-disk, or already queued DRM lectures when the sidecar is enabled', () => {
+      expect(
+        shouldSkipLectureForQueue({
+          memoryStatus: 'success',
+          isDrm: true,
+          isAlreadyQueued: false,
+          allowDrm: true
+        })
+      ).toBe(true)
+      expect(
+        shouldSkipLectureForQueue({
+          diskStatus: 'success',
+          isDrm: true,
+          isAlreadyQueued: false,
+          allowDrm: true
+        })
+      ).toBe(true)
+      expect(
+        shouldSkipLectureForQueue({
+          isDrm: true,
+          isAlreadyQueued: true,
+          allowDrm: true
+        })
+      ).toBe(true)
+    })
+
     it('does not skip missing, failed, or paused lectures that are not on disk, DRM, or queued', () => {
       expect(
         shouldSkipLectureForQueue({

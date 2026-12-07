@@ -30,14 +30,18 @@ export const shouldSkipLectureForQueue = (params: {
   diskStatus?: string
   isDrm?: boolean
   isAlreadyQueued: boolean
+  allowDrm?: boolean
 }): boolean => {
-  const { memoryStatus, diskStatus, isDrm, isAlreadyQueued } = params
+  const { memoryStatus, diskStatus, isDrm, isAlreadyQueued, allowDrm } = params
+  // When the DRM sidecar is enabled, DRM lectures are downloadable, so the
+  // DRM marker must no longer block them. Completed downloads and lectures
+  // already in the queue are still skipped.
+  const drmBlocked = !allowDrm && (memoryStatus === 'drm' || Boolean(isDrm))
   return (
     memoryStatus === 'downloading' ||
     memoryStatus === 'success' ||
-    memoryStatus === 'drm' ||
     diskStatus === 'success' ||
-    Boolean(isDrm) ||
+    drmBlocked ||
     isAlreadyQueued
   )
 }
