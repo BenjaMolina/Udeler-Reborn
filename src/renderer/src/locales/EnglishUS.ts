@@ -306,6 +306,9 @@ export const EnglishUS = {
         pythonPath: 'Python executable',
         configDir: 'Config folder (keyfile.json / devices)',
         browse: 'Browse...',
+        device: 'Widevine device (.wvd)',
+        deviceHint:
+          'Name of the .wvd file inside devices/ (without extension). Press Test to list detected devices.',
         test: 'Test configuration',
         testing: 'Testing...',
         ok: 'Configuration looks good.'

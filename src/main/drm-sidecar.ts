@@ -28,6 +28,7 @@ export function validateDrmConfig(config: DrmSidecarConfig): DrmSidecarCheckResu
   let configDirExists = false
   let keyfileFound = false
   let deviceCount = 0
+  let devices: string[] = []
 
   if (!cwd) {
     messages.push('Set a config folder that contains keyfile.json or devices/.')
@@ -51,16 +52,29 @@ export function validateDrmConfig(config: DrmSidecarConfig): DrmSidecarCheckResu
       const devicesDir = path.join(cwd, 'devices')
       try {
         if (fs.statSync(devicesDir).isDirectory()) {
-          deviceCount = fs
+          devices = fs
             .readdirSync(devicesDir)
-            .filter((file) => file.toLowerCase().endsWith('.wvd')).length
+            .filter((file) => file.toLowerCase().endsWith('.wvd'))
+            .map((file) => file.slice(0, -4))
+            .sort()
+          deviceCount = devices.length
         }
       } catch {
+        devices = []
         deviceCount = 0
       }
 
       if (!keyfileFound && deviceCount === 0) {
         messages.push('No keyfile.json and no .wvd device found in the config folder.')
+      }
+
+      if (config.device?.trim()) {
+        const deviceName = normalizeDeviceName(config.device)
+        if (!deviceName) {
+          messages.push(`Invalid .wvd device name: ${config.device}`)
+        } else if (!devices.includes(deviceName)) {
+          messages.push(`Device ${deviceName}.wvd not found in ${devicesDir}.`)
+        }
       }
     }
   }
@@ -77,6 +91,7 @@ export function validateDrmConfig(config: DrmSidecarConfig): DrmSidecarCheckResu
     configDirExists,
     keyfileFound,
     deviceCount,
+    devices,
     messages
   }
 }
@@ -113,6 +128,13 @@ function containerName(lectureId: number): string {
   return `udeler-drm-${lectureId}`
 }
 
+/** Normalize a configured .wvd name: trim, strip the extension, reject paths. */
+export function normalizeDeviceName(raw?: string): string {
+  const name = raw?.trim().replace(/\.wvd$/i, '') ?? ''
+  if (!name || name === '.' || name === '..' || !/^[A-Za-z0-9._-]+$/.test(name)) return ''
+  return name
+}
+
 /**
  * Build the exact command/args/env to run the engine for a single lecture.
  * The auth token is passed through the UDEMY_TOKEN environment variable only
@@ -121,6 +143,11 @@ function containerName(lectureId: number): string {
 export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
   const courseUrl = buildCourseUrl(job.courseId, job.subdomain, job.courseUrl)
   const launcher = job.config.launcher ?? 'python'
+  const deviceName = normalizeDeviceName(job.config.device)
+  if (job.config.device?.trim() && !deviceName) {
+    throw new Error(`Invalid DRM device name: ${job.config.device}`)
+  }
+  const deviceArgs = deviceName ? ['--device', deviceName] : []
   const baseEnv: Record<string, string | undefined> = {
     ...process.env,
     UDEMY_TOKEN: job.token
@@ -158,6 +185,7 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
       String(job.lectureId),
       '--filename',
       job.filename,
+      ...deviceArgs,
       ...(job.config.extraArgs ?? [])
     )
     return { command: 'docker', args, env: baseEnv }
@@ -174,6 +202,7 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
     String(job.lectureId),
     '--filename',
     job.filename,
+    ...deviceArgs,
     ...(job.config.extraArgs ?? [])
   ]
   return { command: pythonPath, args, cwd: job.config.cwd, env: baseEnv }

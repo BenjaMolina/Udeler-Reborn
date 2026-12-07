@@ -11,6 +11,7 @@ import {
   findProducedFile,
   hasEncryptedRemnants,
   moveProducedFile,
+  normalizeDeviceName,
   parseProgressLine,
   validateDrmConfig,
   type DrmSidecarConfig
@@ -92,6 +93,20 @@ describe('buildDrmInvocation (python launcher)', () => {
     expect(inv.env.UDEMY_TOKEN).toBe(TOKEN)
     expect(inv.args.some((arg) => arg.includes(TOKEN))).toBe(false)
   })
+
+  it('passes --device when a device is configured, stripping the extension', () => {
+    const inv = buildDrmInvocation({
+      ...job,
+      config: { ...baseConfig, device: 'mydevice.wvd' }
+    })
+    expect(inv.args.slice(-2)).toEqual(['--device', 'mydevice'])
+  })
+
+  it('rejects an invalid device name', () => {
+    expect(() =>
+      buildDrmInvocation({ ...job, config: { ...baseConfig, device: '../evil' } })
+    ).toThrow('Invalid DRM device name')
+  })
 })
 
 describe('buildDrmInvocation (docker launcher)', () => {
@@ -153,6 +168,26 @@ describe('buildDrmInvocation (docker launcher)', () => {
     })
     expect(inv.args).toContain('C:/Work/python-home:/cfg')
     expect(inv.args).toContain('C:/out/.drm-tmp/53851893:/out')
+  })
+
+  it('passes --device to the container', () => {
+    const inv = buildDrmInvocation({
+      ...job,
+      config: { ...dockerConfig, device: 'device' }
+    })
+    expect(inv.args.slice(-2)).toEqual(['--device', 'device'])
+  })
+})
+
+describe('normalizeDeviceName', () => {
+  it('trims and strips the .wvd extension', () => {
+    expect(normalizeDeviceName('  mydevice.wvd ')).toBe('mydevice')
+  })
+
+  it('rejects paths and empty names', () => {
+    expect(normalizeDeviceName('../evil')).toBe('')
+    expect(normalizeDeviceName('a/b')).toBe('')
+    expect(normalizeDeviceName('   ')).toBe('')
   })
 })
 
@@ -269,6 +304,24 @@ describe('validateDrmConfig', () => {
     expect(result.ok).toBe(true)
     expect(result.keyfileFound).toBe(false)
     expect(result.deviceCount).toBe(1)
+    expect(result.devices).toEqual(['device'])
+  })
+
+  it('accepts a configured device that exists', () => {
+    const dir = makeTempDir()
+    fs.mkdirSync(path.join(dir, 'devices'))
+    fs.writeFileSync(path.join(dir, 'devices', 'phone.wvd'), 'wvd')
+    const result = validateDrmConfig({ ...base, cwd: dir, device: 'phone' })
+    expect(result.ok).toBe(true)
+  })
+
+  it('flags a configured device that does not exist', () => {
+    const dir = makeTempDir()
+    fs.mkdirSync(path.join(dir, 'devices'))
+    fs.writeFileSync(path.join(dir, 'devices', 'phone.wvd'), 'wvd')
+    const result = validateDrmConfig({ ...base, cwd: dir, device: 'tablet' })
+    expect(result.ok).toBe(false)
+    expect(result.messages.some((m) => m.includes('tablet.wvd'))).toBe(true)
   })
 
   it('fails when the folder has neither keyfile nor device', () => {

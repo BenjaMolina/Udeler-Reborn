@@ -1004,6 +1004,28 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
               </div>
 
+              <div className="flex flex-col gap-2 md:col-span-2">
+                <label className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  {t.views.settings.drm.device}
+                </label>
+                <input
+                  type="text"
+                  list="drm-devices"
+                  value={drmConfig.device || ''}
+                  onChange={(e) => setDrmConfig((prev) => ({ ...prev, device: e.target.value }))}
+                  placeholder="device"
+                  className="bg-white/50 dark:bg-black/40 border border-gray-200 dark:border-white/10 rounded-2xl p-3 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                />
+                <datalist id="drm-devices">
+                  {(drmCheck?.devices ?? []).map((device) => (
+                    <option key={device} value={device} />
+                  ))}
+                </datalist>
+                <span className="text-xs text-gray-500 dark:text-gray-400">
+                  {t.views.settings.drm.deviceHint}
+                </span>
+              </div>
+
               <div className="md:col-span-2 flex flex-wrap items-center gap-3">
                 <button
                   onClick={handleCheckDrm}

@@ -128,6 +128,8 @@ export interface DrmSidecarConfig {
   image?: string
   /** Config dir containing keyfile.json / devices/. Mounted at /cfg for docker. */
   cwd?: string
+  /** Name of the .wvd device under devices/ (without the .wvd extension). */
+  device?: string
   /** Extra args appended to the python launcher after the standard ones. */
   extraArgs?: string[]
 }
@@ -137,6 +139,8 @@ export interface DrmSidecarCheckResult {
   configDirExists: boolean
   keyfileFound: boolean
   deviceCount: number
+  /** Device names (without the .wvd extension) found in devices/. */
+  devices: string[]
   messages: string[]
 }
 
