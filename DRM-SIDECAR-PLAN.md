@@ -183,9 +183,12 @@ En Settings: importar `keyfile.json` / cargar un `.wvd`. Fase 1 puede apuntar a 
 - [x] Spike paso 4 — config keys/device en `userData`
 - [x] E2E GUI: el primer video DRM (`53851893`) se descargó desde la app (103,440,141 bytes, mismo hash/tamaño que la verificación manual).
 - [x] Soporte `.wvd`: campo `device` en la config, `--device` en la invocación, detección de `devices/*.wvd` y selector en Settings.
+- [x] Marcado DRM pre-descarga: badge por curso/lección, botón **Scan DRM** y persistencia de resúmenes (commit `121057f`).
 - [ ] Spike paso 5 — empaquetado PyInstaller + extraResources
 
 ### Registro
+
+- **2026-12-07 — Marcado DRM pre-descarga.** El mapeo de `fetch-curriculum` descartaba `course_is_drmed` y `media_sources`; ahora `mapCurriculumItem` los conserva como `isDrm` (solo assets `Video`) y `summarizeCourseDrm` resume por curso. `MyCoursesTab` muestra un badge por curso (con `drmLectures/totalLectures`) y por lección, y suma **Scan DRM** para recorrer la biblioteca y persistir `drm_course_summaries` con un solo write; abrir un curso o encolarlo en batch también actualiza su resumen. Con el sidecar apagado, el botón de descarga marca DRM antes de intentar; con el sidecar encendido el badge se mantiene pero la descarga queda habilitada. Tests 95. Commit `121057f`.
 
 - **2026-12-07 — Soporte `.wvd` (escala 300+ videos).** El modo keyfile manual no escala. `DrmSidecarConfig.device` + `normalizeDeviceName` (trim, quita `.wvd`, rechaza paths); `buildDrmInvocation` agrega `--device` en ambos launchers; `validateDrmConfig` devuelve `devices` y valida el device elegido; SettingsTab suma input con datalist poblado por el Test. El mount `/cfg` es rw, así que el motor puede guardar las keys que va obteniendo en `keyfile.json`. Tests 85. Commit `e336b72`. Falta el `.wvd` (lo aporta el usuario; el motor no lo genera) para verificar E2E.
 
