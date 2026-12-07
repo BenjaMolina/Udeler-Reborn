@@ -181,9 +181,12 @@ En Settings: importar `keyfile.json` / cargar un `.wvd`. Fase 1 puede apuntar a 
   - [x] Progreso por fase: el motor emite `PROGRESS:{"phase","percent"}` (download 5/55 → license 65 → mux 80/95 → done 100) y `download.ts` lo reenvía al canal `download-progress`. Validado con corrida docker real.
 - [x] Spike paso 3 — progreso + cancel
 - [x] Spike paso 4 — config keys/device en `userData`
+- [x] E2E GUI: el primer video DRM (`53851893`) se descargó desde la app (103,440,141 bytes, mismo hash/tamaño que la verificación manual).
 - [ ] Spike paso 5 — empaquetado PyInstaller + extraResources
 
 ### Registro
+
+- **2026-12-07 — Diagnóstico de los 6 fallos de la sección 1 + error accionable.** No era un bug de plomería: `keyfile.json` tiene **un solo KID** (`3efe4244960d4980819d1f4c776a45b5`, el de `53851893`) y `devices/` está vacío. El motor loguea `No key found and no device is available to make a license request, skipping!`, deja los `*.encrypted.*` y sale con exit 0. Por eso los otros 6 videos fallan: falta su KID/key (o un `.wvd` + `--device`). Se agregó `classifyDrmFailure`/`hasEncryptedRemnants` en `drm-sidecar.ts` y `download.ts` ahora captura el stdout del motor y muestra `no content key... Add its KID/key to keyfile.json or provide a .wvd device` en vez de "produced no output file". Tests 78 (4 nuevos). Commit `0b3e2c4`. También se revirtió el cambio de `buildCourseUrl` basado en la falsa pista de la URL cacheada (el slug era correcto).
 
 - **2026-12-05 — Paso 1 (código).** Se agregaron `--lecture-id` (filtra por `lecture["id"]` en `process_parsed_content`) y `--filename` (override del nombre de salida). Ambos son opt-in: sin los flags, el flujo de curso completo no cambia. Verificado con `py_compile` y con el parseo de `--help`.
 - **2026-12-05 — Fork + Docker.** Fork creado: `BenjaMolina/udemy-downloader` (`origin`), `upstream` = `Puyodead1/udemy-downloader`, branch `custom`. Imagen Docker construida OK (`docker compose build`) con deps + `ffmpeg` + `aria2`; verificado que `python -m udemy_downloader --help` dentro del contenedor muestra `--lecture-id`/`--filename`.
