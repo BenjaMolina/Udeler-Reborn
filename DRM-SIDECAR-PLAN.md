@@ -1,6 +1,6 @@
 # Plan: Integrar descarga DRM en Udeler-Reborn (sidecar Python)
 
-> **Estado:** spike pasos 1–4 completos (sidecar + `spawn` validado + config/UI + progreso por fase). Pendiente: cancel E2E en GUI y empaquetado PyInstaller.
+> **Estado:** spike pasos 1–4 completos (sidecar + `spawn` validado + config/UI + progreso por fase). Pendiente: cancel E2E en GUI y empaquetado PyInstaller. Queue: con `drm_sidecar.enabled` la cola ya incluye lectures DRM (commit `6e204ca`).
 > **Fecha:** 2026-12-05
 > **Repos involucrados:**
 > - UI / producto: `BenjaMolina/Udeler-Reborn` (branch `custom`) — Electron + TypeScript.
