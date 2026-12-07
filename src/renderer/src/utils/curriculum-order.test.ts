@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   compareNaturalNames,
   isDownloadableCurriculumItem,
+  isDrmLecture,
   resolveChapterIndex,
-  shouldSkipLectureForQueue
+  shouldSkipLectureForQueue,
+  summarizeCourseDrm
 } from './curriculum-order'
 
 describe('curriculum-order', () => {
@@ -140,6 +142,42 @@ describe('curriculum-order', () => {
           isAlreadyQueued: false
         })
       ).toBe(false)
+    })
+  })
+
+  describe('DRM summary', () => {
+    it('flags a course when at least one lecture is DRM protected', () => {
+      const summary = summarizeCourseDrm(
+        [
+          { _class: 'chapter', id: 1, title: 'Chapter' },
+          { _class: 'lecture', id: 10, title: 'Free', isDrm: false },
+          { _class: 'lecture', id: 11, title: 'Protected', isDrm: true }
+        ],
+        '2026-01-01T00:00:00.000Z'
+      )
+      expect(summary).toEqual({
+        totalLectures: 2,
+        drmLectures: 1,
+        hasDrm: true,
+        scannedAt: '2026-01-01T00:00:00.000Z'
+      })
+    })
+
+    it('reports no DRM when no lecture is flagged', () => {
+      const summary = summarizeCourseDrm([
+        { _class: 'lecture', id: 10, title: 'Free' },
+        { _class: 'quiz', id: 20, title: 'Quiz' }
+      ])
+      expect(summary.totalLectures).toBe(1)
+      expect(summary.drmLectures).toBe(0)
+      expect(summary.hasDrm).toBe(false)
+    })
+
+    it('treats only lectures as DRM even if another class carries the flag', () => {
+      expect(isDrmLecture({ _class: 'lecture', isDrm: true })).toBe(true)
+      expect(isDrmLecture({ _class: 'chapter', isDrm: true })).toBe(false)
+      expect(isDrmLecture({ _class: 'quiz', isDrm: true })).toBe(false)
+      expect(isDrmLecture({ _class: 'lecture' })).toBe(false)
     })
   })
 

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { CurriculumItemSchema, sanitizeToken, UdemyCourseSchema } from './udemy'
+import {
+  CurriculumItemSchema,
+  isDrmAsset,
+  mapCurriculumItem,
+  sanitizeToken,
+  UdemyCourseSchema
+} from './udemy'
 
 describe('Udemy API Schemas & Helpers', () => {
   it('parses valid course objects', () => {
@@ -61,8 +67,96 @@ describe('Udemy API Schemas & Helpers', () => {
     expect(parsed.asset?.asset_type).toBe('Video')
   })
 
+  it('parses DRM signals from curriculum assets', () => {
+    const parsed = CurriculumItemSchema.parse({
+      _class: 'lecture',
+      id: 53851893,
+      title: 'Protected lecture',
+      sort_order: 1,
+      asset: {
+        asset_type: 'Video',
+        course_is_drmed: true,
+        media_sources: [{ type: 'application/dash+xml', src: 'https://example.test/manifest.mpd' }]
+      }
+    })
+    expect(parsed.asset?.course_is_drmed).toBe(true)
+    expect(parsed.asset?.media_sources?.[0]?.type).toBe('application/dash+xml')
+    expect(isDrmAsset(parsed.asset)).toBe(true)
+  })
+
   it('throws on missing required curriculum fields', () => {
     expect(() => CurriculumItemSchema.parse({ _class: 'chapter', id: 1 })).toThrowError()
+  })
+
+  describe('mapCurriculumItem', () => {
+    it('forwards the DRM flag and keeps the asset summary', () => {
+      const parsed = CurriculumItemSchema.parse({
+        _class: 'lecture',
+        id: 53851893,
+        title: 'Protected lecture',
+        sort_order: 1,
+        asset: {
+          asset_type: 'Video',
+          time_estimation: 300,
+          course_is_drmed: true
+        }
+      })
+
+      const mapped = mapCurriculumItem(parsed)
+
+      expect(mapped).toEqual({
+        id: 53851893,
+        title: 'Protected lecture',
+        _class: 'lecture',
+        isDrm: true,
+        asset: { asset_type: 'Video', time_estimation: 300 }
+      })
+    })
+
+    it('does not flag non-video assets as DRM', () => {
+      const parsed = CurriculumItemSchema.parse({
+        _class: 'lecture',
+        id: 11,
+        title: 'Article',
+        sort_order: 3,
+        asset: { asset_type: 'Article', course_is_drmed: true }
+      })
+
+      expect(mapCurriculumItem(parsed).isDrm).toBeUndefined()
+    })
+
+    it('does not flag a regular lecture as DRM', () => {
+      const parsed = CurriculumItemSchema.parse({
+        _class: 'lecture',
+        id: 10,
+        title: 'Free lecture',
+        sort_order: 2,
+        asset: { asset_type: 'Video', time_estimation: 120, course_is_drmed: false }
+      })
+
+      const mapped = mapCurriculumItem(parsed)
+
+      expect(mapped.isDrm).toBeUndefined()
+    })
+  })
+
+  describe('isDrmAsset', () => {
+    it('detects DRM from course_is_drmed', () => {
+      expect(isDrmAsset({ course_is_drmed: true })).toBe(true)
+      expect(isDrmAsset({ course_is_drmed: false })).toBe(false)
+    })
+
+    it('detects DRM from a DASH media source case-insensitively', () => {
+      expect(isDrmAsset({ media_sources: [{ type: 'application/dash+xml' }] })).toBe(true)
+      expect(isDrmAsset({ media_sources: [{ type: 'Application/DASH+XML' }] })).toBe(true)
+      expect(isDrmAsset({ media_sources: [{ type: 'video/mp4' }] })).toBe(false)
+      expect(isDrmAsset({ media_sources: [] })).toBe(false)
+    })
+
+    it('returns false for missing assets', () => {
+      expect(isDrmAsset(undefined)).toBe(false)
+      expect(isDrmAsset(null)).toBe(false)
+    })
   })
 
   describe('sanitizeToken', () => {

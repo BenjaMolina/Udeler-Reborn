@@ -1,7 +1,11 @@
 import { useDownload } from '@renderer/contexts/DownloadContext'
 import { useI18n } from '@renderer/contexts/I18nContext'
-import { resolveChapterIndex } from '@renderer/utils/curriculum-order'
-import { useCallback, useEffect, useState } from 'react'
+import {
+  CourseDrmSummary,
+  resolveChapterIndex,
+  summarizeCourseDrm
+} from '@renderer/utils/curriculum-order'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Course,
   CourseVolumeMapping,
@@ -56,6 +60,13 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
 
   const [selectedCourseIds, setSelectedCourseIds] = useState<Set<number>>(new Set())
   const [isBatchQueuing, setIsBatchQueuing] = useState<boolean>(false)
+  const [drmSummaries, setDrmSummaries] = useState<Record<number, CourseDrmSummary>>({})
+  const [isScanningDrm, setIsScanningDrm] = useState<boolean>(false)
+  const [drmScanProgress, setDrmScanProgress] = useState<{ done: number; total: number } | null>(
+    null
+  )
+  const drmSummariesRef = useRef<Record<number, CourseDrmSummary>>({})
+  const [drmSidecarEnabled, setDrmSidecarEnabled] = useState<boolean>(false)
 
   const loadCourses = useCallback(async (): Promise<void> => {
     setIsFetchingCourses(true)
@@ -75,6 +86,54 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
       loadCourses()
     }, 0)
   }, [loadCourses])
+
+  useEffect(() => {
+    window.api
+      .invoke('store-get', 'drm_course_summaries')
+      .then((saved) => {
+        const loaded = (saved as Record<number, CourseDrmSummary> | undefined) ?? {}
+        drmSummariesRef.current = loaded
+        setDrmSummaries(loaded)
+      })
+      .catch((error) => {
+        console.error('Failed to load DRM summaries:', error)
+      })
+  }, [])
+
+  const recordDrmSummary = useCallback((courseId: number, curriculum: CurriculumItem[]): void => {
+    const next = {
+      ...drmSummariesRef.current,
+      [courseId]: summarizeCourseDrm(curriculum)
+    }
+    drmSummariesRef.current = next
+    setDrmSummaries(next)
+  }, [])
+
+  const persistDrmSummaries = useCallback((): void => {
+    window.api.invoke('store-set', 'drm_course_summaries', drmSummariesRef.current)
+  }, [])
+
+  const handleScanDrm = async (): Promise<void> => {
+    if (isScanningDrm || courses.length === 0) return
+    setIsScanningDrm(true)
+    setDrmScanProgress({ done: 0, total: courses.length })
+    try {
+      for (let index = 0; index < courses.length; index++) {
+        const course = courses[index]
+        try {
+          const curriculum = await window.api.invoke('fetch-curriculum', course.id)
+          recordDrmSummary(course.id, curriculum)
+        } catch (error) {
+          console.error(`Failed to scan DRM status for course ${course.id}:`, error)
+        }
+        setDrmScanProgress({ done: index + 1, total: courses.length })
+      }
+    } finally {
+      persistDrmSummaries()
+      setIsScanningDrm(false)
+      setDrmScanProgress(null)
+    }
+  }
 
   useEffect((): (() => void) => {
     window.api.invoke('get-volume-mappings').then(setVolumeMappings)
@@ -114,15 +173,19 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
     try {
       const selectedCoursesList = courses.filter((c) => selectedCourseIds.has(c.id))
       const batchPayload: { course: Course; curriculum: CurriculumItem[] }[] = []
+      let summariesUpdated = false
 
       for (const course of selectedCoursesList) {
         const mapping = volumeMappings[course.id]
         if (mapping && !mapping.isAvailable) continue
 
         const courseCurriculum = await window.api.invoke('fetch-curriculum', course.id)
+        recordDrmSummary(course.id, courseCurriculum)
+        summariesUpdated = true
         batchPayload.push({ course, curriculum: courseCurriculum })
       }
 
+      if (summariesUpdated) persistDrmSummaries()
       const totalQueued = await startBatchDownloadQueue(batchPayload)
       if (totalQueued > 0) {
         setQueuedCount(totalQueued)
@@ -142,7 +205,7 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
       setIsFetchingCurriculum(true)
       setNewLectures(new Set())
       try {
-        const [serverCurriculum, localDiskState, drmState, knownLectures, progressData] =
+        const [serverCurriculum, localDiskState, drmState, knownLectures, progressData, drmConfig] =
           await Promise.all([
             window.api.invoke('fetch-curriculum', course.id),
             window.api.invoke('check-local-downloads', course.title),
@@ -154,8 +217,14 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
             >,
             window.api.invoke('store-get', 'watch_progress') as Promise<
               Record<number, WatchProgress> | undefined
-            >
+            >,
+            window.api.invoke('get-drm-config') as Promise<{ enabled?: boolean } | undefined>
           ])
+        const sidecarEnabled = Boolean(drmConfig?.enabled)
+        setDrmSidecarEnabled(sidecarEnabled)
+
+        recordDrmSummary(course.id, serverCurriculum)
+        persistDrmSummaries()
 
         const currentIds = serverCurriculum.map((item) => item.id)
         const detectedNew = new Set<number>()
@@ -196,7 +265,7 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
         }
 
         const mergedState = { ...localDiskState }
-        if (drmState) {
+        if (drmState && !sidecarEnabled) {
           Object.keys(drmState).forEach((lectureIdStr) => {
             mergedState[parseInt(lectureIdStr)] = 'drm'
           })
@@ -221,7 +290,7 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [setDownloadProgress]
+    [setDownloadProgress, recordDrmSummary, persistDrmSummaries]
   )
 
   useEffect(() => {
@@ -342,6 +411,51 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
             />
           </div>
 
+          {/* DRM Scan Button */}
+          <button
+            onClick={handleScanDrm}
+            disabled={isScanningDrm || courses.length === 0}
+            className="h-11 px-4 bg-white/60 dark:bg-white/5 hover:bg-white dark:hover:bg-white/10 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-white/10 font-semibold rounded-xl text-sm transition-all cursor-pointer shadow-sm flex items-center justify-center gap-2 shrink-0 disabled:opacity-50 disabled:cursor-wait"
+            title={t.views.courses.toolbar.scanDrmHint}
+          >
+            {isScanningDrm ? (
+              <>
+                <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                  <circle
+                    className="opacity-25"
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    stroke="currentColor"
+                    strokeWidth="4"
+                  />
+                  <path
+                    className="opacity-75"
+                    fill="currentColor"
+                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                  />
+                </svg>
+                <span className="hidden sm:inline">
+                  {drmScanProgress
+                    ? `${drmScanProgress.done}/${drmScanProgress.total}`
+                    : t.views.courses.toolbar.scanningDrm}
+                </span>
+              </>
+            ) : (
+              <>
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
+                  />
+                </svg>
+                <span className="hidden sm:inline">{t.views.courses.toolbar.scanDrm}</span>
+              </>
+            )}
+          </button>
+
           {/* Refresh Button */}
           <button
             onClick={loadCourses}
@@ -383,6 +497,7 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
               const mapping = volumeMappings[course.id]
               const isOffline = mapping && !mapping.isAvailable
               const isSelected = selectedCourseIds.has(course.id)
+              const drmSummary = drmSummaries[course.id]
 
               return (
                 <div
@@ -459,6 +574,37 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
                     >
                       {course.title}
                     </h3>
+                    {drmSummary && (
+                      <span
+                        className={`inline-flex items-center gap-1.5 self-start px-2.5 py-1 mb-3 rounded-lg text-[10px] font-black uppercase tracking-widest border ${
+                          drmSummary.hasDrm
+                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                            : 'bg-green-500/10 text-green-700 dark:text-green-400 border-green-500/30'
+                        }`}
+                        title={
+                          drmSummary.hasDrm
+                            ? `${drmSummary.drmLectures}/${drmSummary.totalLectures}`
+                            : undefined
+                        }
+                      >
+                        <svg
+                          className="w-3 h-3"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth="2"
+                            d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+                          />
+                        </svg>
+                        {drmSummary.hasDrm
+                          ? `${t.views.courses.drmCourseBadge} (${drmSummary.drmLectures}/${drmSummary.totalLectures})`
+                          : t.views.courses.noDrmBadge}
+                      </span>
+                    )}
                     {isOffline && (
                       <p className="text-xs text-red-500/80 font-bold line-clamp-1 mb-3">
                         {t.views.courses.archivedOn} {mapping.name}
@@ -800,7 +946,9 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
                         )
                       }
                       const currentLectureIndex = lectureCounter++
-                      const status = downloadProgress[item.id]
+                      const status =
+                        downloadProgress[item.id] ??
+                        (item.isDrm && !drmSidecarEnabled ? 'drm' : undefined)
                       const chapterForThisItem = activeChapterName
                       const chapterIndexForThisItem = activeChapterIndex
                       const percent = downloadPercentages[item.id] || 0
@@ -868,6 +1016,24 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
                                   {newLectures.has(item.id) && (
                                     <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white bg-linear-to-r from-pink-500 to-purple-500 rounded-full shadow-[0_0_10px_rgba(236,72,153,0.4)] animate-pulse shrink-0">
                                       {t.words.new}
+                                    </span>
+                                  )}
+                                  {item.isDrm && (
+                                    <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300 bg-amber-500/15 rounded-full shrink-0 flex items-center gap-1">
+                                      <svg
+                                        className="w-3 h-3"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        viewBox="0 0 24 24"
+                                      >
+                                        <path
+                                          strokeLinecap="round"
+                                          strokeLinejoin="round"
+                                          strokeWidth="2"
+                                          d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+                                        />
+                                      </svg>
+                                      {t.words.drm}
                                     </span>
                                   )}
                                 </p>

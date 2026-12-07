@@ -14,6 +14,7 @@ export interface CurriculumItem {
   id: number
   title: string
   object_index?: number | null
+  isDrm?: boolean
   asset?: {
     asset_type: string
     time_estimation?: number

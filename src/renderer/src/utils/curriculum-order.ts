@@ -46,6 +46,31 @@ export const shouldSkipLectureForQueue = (params: {
   )
 }
 
+export interface CourseDrmSummary {
+  totalLectures: number
+  drmLectures: number
+  hasDrm: boolean
+  scannedAt: string
+}
+
+export const isDrmLecture = (item: Pick<CurriculumItem, '_class' | 'isDrm'>): boolean => {
+  return item._class === 'lecture' && item.isDrm === true
+}
+
+export const summarizeCourseDrm = (
+  curriculum: CurriculumItem[],
+  scannedAt: string = new Date().toISOString()
+): CourseDrmSummary => {
+  const lectures = curriculum.filter((item) => item._class === 'lecture')
+  const drmLectures = lectures.filter(isDrmLecture).length
+  return {
+    totalLectures: lectures.length,
+    drmLectures,
+    hasDrm: drmLectures > 0,
+    scannedAt
+  }
+}
+
 const NON_DOWNLOADABLE_CLASSES = new Set(['quiz', 'practice', 'role-play'])
 
 export const isDownloadableCurriculumItem = (itemClass: string): boolean => {

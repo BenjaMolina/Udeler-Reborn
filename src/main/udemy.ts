@@ -1,5 +1,6 @@
 import { net } from 'electron'
 import { z } from 'zod'
+import type { CurriculumItem as RendererCurriculumItem } from '../preload/types/ipc-types'
 
 export function sanitizeToken(token: string): string {
   if (!token) return ''
@@ -76,7 +77,12 @@ export const CurriculumItemSchema = z
     asset: z
       .object({
         asset_type: z.string().optional().nullable(),
-        time_estimation: z.coerce.number().optional().nullable()
+        time_estimation: z.coerce.number().optional().nullable(),
+        course_is_drmed: z.boolean().optional().nullable(),
+        media_sources: z
+          .array(z.object({ type: z.string().optional().nullable() }).loose())
+          .optional()
+          .nullable()
       })
       .loose()
       .optional()
@@ -85,6 +91,41 @@ export const CurriculumItemSchema = z
   .loose()
 
 export type CurriculumItem = z.infer<typeof CurriculumItemSchema>
+
+export interface DrmAssetSignal {
+  course_is_drmed?: boolean | null
+  media_sources?: Array<{ type?: string | null }> | null
+}
+
+export const isDrmAsset = (asset: DrmAssetSignal | null | undefined): boolean => {
+  if (!asset) return false
+  if (asset.course_is_drmed === true) return true
+  return (
+    asset.media_sources?.some((source) => source.type?.toLowerCase() === 'application/dash+xml') ??
+    false
+  )
+}
+
+export const mapCurriculumItem = (item: CurriculumItem): RendererCurriculumItem => {
+  const mapped: RendererCurriculumItem = {
+    id: item.id,
+    title: item.title,
+    _class: item._class as RendererCurriculumItem['_class']
+  }
+
+  if (item.asset && item.asset.asset_type) {
+    mapped.asset = {
+      asset_type: item.asset.asset_type,
+      time_estimation: item.asset.time_estimation ?? undefined
+    }
+  }
+
+  if (item.asset?.asset_type === 'Video' && isDrmAsset(item.asset)) {
+    mapped.isDrm = true
+  }
+
+  return mapped
+}
 
 export const getHeaders = (token: string, baseUrl: string): Record<string, string> => {
   const cleanToken = sanitizeToken(token)

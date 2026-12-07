@@ -13,6 +13,7 @@ export const EnglishUS = {
     inProgress: 'In Progress',
     completed: 'Completed',
     failed: 'Failed',
+    drm: 'DRM',
     drmLocked: 'DRM Locked',
     drmProtected: 'DRM Protected',
     library: 'Library',
@@ -196,9 +197,14 @@ export const EnglishUS = {
         selectAll: 'Select All',
         deselectAll: 'Deselect All',
         search: 'Search courses...',
-        refreshCourses: 'Refresh Courses'
+        refreshCourses: 'Refresh Courses',
+        scanDrm: 'Scan DRM',
+        scanningDrm: 'Scanning DRM...',
+        scanDrmHint: 'Check every course for DRM-protected lectures'
       },
       offlineDrive: 'Drive Offline',
+      drmCourseBadge: 'DRM',
+      noDrmBadge: 'No DRM',
       archivedOn: 'Archived on:',
       view: {
         offline: 'View (Offline)',

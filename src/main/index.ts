@@ -60,7 +60,12 @@ import {
   VAULT_MAGIC_HEADER,
   VaultDecryptStream
 } from './security/vault'
-import { fetchCourseCurriculum, fetchSubscribedCourses, sanitizeToken } from './udemy'
+import {
+  fetchCourseCurriculum,
+  fetchSubscribedCourses,
+  mapCurriculumItem,
+  sanitizeToken
+} from './udemy'
 import { startVolumeWatcher } from './workers/volume-watcher'
 
 export function getStoredToken(): string | undefined {
@@ -490,22 +495,7 @@ app.whenReady().then(() => {
       await syncTokenToSessionCookies(token, subdomain)
       const rawItems = await fetchCourseCurriculum(token, courseId, subdomain)
 
-      return rawItems.map((item): CurriculumItem => {
-        const mappedItem: CurriculumItem = {
-          id: item.id,
-          title: item.title,
-          _class: item._class as 'chapter' | 'lecture' | 'quiz' | 'practice'
-        }
-
-        if (item.asset && item.asset.asset_type) {
-          mappedItem.asset = {
-            asset_type: item.asset.asset_type,
-            time_estimation: item.asset.time_estimation ?? undefined
-          }
-        }
-
-        return mappedItem
-      })
+      return rawItems.map(mapCurriculumItem)
     }
   )
 

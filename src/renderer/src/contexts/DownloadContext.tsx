@@ -448,7 +448,7 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
         shouldSkipLectureForQueue({
           memoryStatus: downloadProgress[item.id],
           diskStatus: localDiskState[item.id],
-          isDrm: Boolean(drmState[String(item.id)]),
+          isDrm: Boolean(drmState[String(item.id)]) || item.isDrm === true,
           isAlreadyQueued,
           allowDrm
         })
@@ -550,7 +550,7 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
           shouldSkipLectureForQueue({
             memoryStatus: downloadProgress[item.id],
             diskStatus: localDiskState[item.id],
-            isDrm: Boolean(drmState[String(item.id)]),
+            isDrm: Boolean(drmState[String(item.id)]) || item.isDrm === true,
             isAlreadyQueued,
             allowDrm
           })
