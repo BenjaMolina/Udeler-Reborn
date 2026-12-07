@@ -182,9 +182,12 @@ En Settings: importar `keyfile.json` / cargar un `.wvd`. Fase 1 puede apuntar a 
 - [x] Spike paso 3 — progreso + cancel
 - [x] Spike paso 4 — config keys/device en `userData`
 - [x] E2E GUI: el primer video DRM (`53851893`) se descargó desde la app (103,440,141 bytes, mismo hash/tamaño que la verificación manual).
+- [x] Soporte `.wvd`: campo `device` en la config, `--device` en la invocación, detección de `devices/*.wvd` y selector en Settings.
 - [ ] Spike paso 5 — empaquetado PyInstaller + extraResources
 
 ### Registro
+
+- **2026-12-07 — Soporte `.wvd` (escala 300+ videos).** El modo keyfile manual no escala. `DrmSidecarConfig.device` + `normalizeDeviceName` (trim, quita `.wvd`, rechaza paths); `buildDrmInvocation` agrega `--device` en ambos launchers; `validateDrmConfig` devuelve `devices` y valida el device elegido; SettingsTab suma input con datalist poblado por el Test. El mount `/cfg` es rw, así que el motor puede guardar las keys que va obteniendo en `keyfile.json`. Tests 85. Commit `e336b72`. Falta el `.wvd` (lo aporta el usuario; el motor no lo genera) para verificar E2E.
 
 - **2026-12-07 — Diagnóstico de los 6 fallos de la sección 1 + error accionable.** No era un bug de plomería: `keyfile.json` tiene **un solo KID** (`3efe4244960d4980819d1f4c776a45b5`, el de `53851893`) y `devices/` está vacío. El motor loguea `No key found and no device is available to make a license request, skipping!`, deja los `*.encrypted.*` y sale con exit 0. Por eso los otros 6 videos fallan: falta su KID/key (o un `.wvd` + `--device`). Se agregó `classifyDrmFailure`/`hasEncryptedRemnants` en `drm-sidecar.ts` y `download.ts` ahora captura el stdout del motor y muestra `no content key... Add its KID/key to keyfile.json or provide a .wvd device` en vez de "produced no output file". Tests 78 (4 nuevos). Commit `0b3e2c4`. También se revirtió el cambio de `buildCourseUrl` basado en la falsa pista de la URL cacheada (el slug era correcto).
 
