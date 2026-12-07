@@ -223,6 +223,43 @@ export function findProducedFile(rootDir: string, lectureId: number): string | n
   return null
 }
 
+/** True when the engine left encrypted segments behind (downloaded but could not decrypt). */
+export function hasEncryptedRemnants(rootDir: string): boolean {
+  const stack: string[] = [rootDir]
+  while (stack.length > 0) {
+    const dir = stack.pop() as string
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        stack.push(path.join(dir, entry.name))
+      } else if (entry.isFile() && /\.encrypted\./i.test(entry.name)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * Turn the engine's diagnostic output into an actionable failure reason.
+ * The engine exits 0 even when a lecture cannot be decrypted, so this is the
+ * only way to tell the user why no output file was produced.
+ */
+export function classifyDrmFailure(stdout: string, outDir: string): string {
+  if (/no key found and no device/i.test(stdout)) {
+    return 'no content key for this lecture and no Widevine device configured. Add its KID/key to keyfile.json or provide a .wvd device.'
+  }
+  if (hasEncryptedRemnants(outDir)) {
+    return 'the engine downloaded the encrypted stream but could not decrypt it (missing content key).'
+  }
+  return ''
+}
+
 /** Move a produced file to its destination, falling back to copy+unlink across volumes. */
 export function moveProducedFile(source: string, destination: string): void {
   try {

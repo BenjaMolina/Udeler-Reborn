@@ -13,6 +13,7 @@ import { addReclaimedBytes, checkBlobExists, insertBlob, recordLectureLink } fro
 import { store } from './database/store'
 import {
   buildDrmInvocation,
+  classifyDrmFailure,
   cleanupDir,
   findProducedFile,
   moveProducedFile,
@@ -36,6 +37,8 @@ const activeStreams = new Map<
 const canceledDownloads = new Set<number>()
 const activeSidecars = new Map<number, ChildProcess>()
 const REQUEST_TIMEOUT_MS = 30_000
+// Built from a string so ESLint's no-control-regex rule does not flag the ESC.
+const ANSI_ESCAPE = new RegExp(String.fromCharCode(27) + '\\[[0-9;]*m', 'g')
 
 function electronNetRequest(
   targetUrl: string,
@@ -421,6 +424,7 @@ async function downloadDrmLecture(
     sendProgress(0)
 
     let stdoutBuffer = ''
+    let stdoutTail = ''
     child.stdout?.setEncoding('utf8')
     child.stdout?.on('data', (chunk: string) => {
       stdoutBuffer += chunk
@@ -428,7 +432,11 @@ async function downloadDrmLecture(
       stdoutBuffer = lines.pop() ?? ''
       for (const line of lines) {
         const progress = parseProgressLine(line)
-        if (progress && typeof progress.percent === 'number') sendProgress(progress.percent)
+        if (progress && typeof progress.percent === 'number') {
+          sendProgress(progress.percent)
+          continue
+        }
+        stdoutTail = (stdoutTail + line.replace(ANSI_ESCAPE, '') + '\n').slice(-4000)
       }
     })
 
@@ -462,8 +470,15 @@ async function downloadDrmLecture(
       }
       const produced = findProducedFile(outDir, req.lectureId)
       if (!produced) {
+        const reason = classifyDrmFailure(stdoutTail, outDir)
         cleanupDir(outDir)
-        reject(new Error('DRM sidecar finished but produced no output file'))
+        reject(
+          new Error(
+            reason
+              ? `DRM sidecar: ${reason}`
+              : `DRM sidecar finished but produced no output file${stdoutTail.trim() ? `: ${stdoutTail.trim().slice(-500)}` : ''}`
+          )
+        )
         return
       }
       try {

@@ -6,8 +6,10 @@ import {
   buildCourseUrl,
   buildDefaultDrmConfig,
   buildDrmInvocation,
+  classifyDrmFailure,
   cleanupDir,
   findProducedFile,
+  hasEncryptedRemnants,
   moveProducedFile,
   parseProgressLine,
   validateDrmConfig,
@@ -186,6 +188,42 @@ describe('findProducedFile', () => {
     const root = makeTempDir()
     fs.writeFileSync(path.join(root, 'other [ID_999].mov'), 'video')
     expect(findProducedFile(root, 53851893)).toBeNull()
+  })
+})
+
+describe('hasEncryptedRemnants', () => {
+  it('detects encrypted segments left behind after a decryption failure', () => {
+    const root = makeTempDir()
+    const chapterDir = path.join(root, 'course', '01 - Chapter')
+    fs.mkdirSync(chapterDir, { recursive: true })
+    fs.writeFileSync(path.join(chapterDir, '53851933.encrypted.mp4'), 'x')
+    expect(hasEncryptedRemnants(root)).toBe(true)
+  })
+
+  it('returns false for a clean or missing directory', () => {
+    expect(hasEncryptedRemnants(makeTempDir())).toBe(false)
+    expect(hasEncryptedRemnants(path.join(os.tmpdir(), 'does-not-exist-udeler'))).toBe(false)
+  })
+})
+
+describe('classifyDrmFailure', () => {
+  it('explains the missing-key/no-device case', () => {
+    const reason = classifyDrmFailure(
+      'ERROR: No key found and no device is available to make a license request, skipping!',
+      makeTempDir()
+    )
+    expect(reason).toContain('keyfile.json')
+    expect(reason).toContain('.wvd')
+  })
+
+  it('explains encrypted remnants when no diagnostic line is available', () => {
+    const root = makeTempDir()
+    fs.writeFileSync(path.join(root, 'lecture.encrypted.m4a'), 'x')
+    expect(classifyDrmFailure('', root)).toContain('could not decrypt')
+  })
+
+  it('returns an empty string when nothing is known', () => {
+    expect(classifyDrmFailure('unrelated output', makeTempDir())).toBe('')
   })
 })
 
