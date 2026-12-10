@@ -122,11 +122,17 @@ export interface DownloadRequest {
 /** Opt-in configuration for the Python DRM sidecar. Stored under the `drm_sidecar` key. */
 export interface DrmSidecarConfig {
   enabled: boolean
-  launcher?: 'python' | 'docker'
+  launcher?: 'python' | 'docker' | 'bundled'
   /** Path to the python executable for the `python` launcher (default: "python"). */
   pythonPath?: string
   /** Docker image for the `docker` launcher. */
   image?: string
+  /**
+   * Base dir of the packaged engine for the `bundled` launcher. It must contain
+   * `drm_sidecar/drm_sidecar.exe` and a `bin/` folder with ffmpeg/ffprobe/aria2c/yt-dlp.
+   * Resolved at runtime (resourcesPath when packaged); usually left unset.
+   */
+  sidecarDir?: string
   /** Config dir containing keyfile.json / devices/. Mounted at /cfg for docker. */
   cwd?: string
   /** Name of the .wvd device under devices/ (without the .wvd extension). */

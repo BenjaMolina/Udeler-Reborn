@@ -9,11 +9,15 @@ files:
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - '!resources/sidecar/**'
 asarUnpack:
   - resources/**
 win:
   executableName: udeler-reborn
   icon: resources/icon.ico
+  extraResources:
+    - from: resources/sidecar
+      to: sidecar
   target:
     - target: nsis
     - target: portable

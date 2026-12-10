@@ -306,6 +306,7 @@ export const EnglishUS = {
           'Hand DRM-protected lectures to the Python engine. Leave disabled to keep the current behavior for non-DRM content.',
         enable: 'Enable DRM sidecar',
         launcher: 'Launcher',
+        launcherBundled: 'Bundled (recommended)',
         launcherDocker: 'Docker (recommended)',
         launcherPython: 'Python (requires pywidevine + ffmpeg)',
         image: 'Docker image',

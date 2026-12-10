@@ -48,7 +48,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   const [drmConfig, setDrmConfig] = useState<DrmSidecarConfig>({
     enabled: false,
-    launcher: 'docker',
+    launcher: 'bundled',
     image: 'udemy-downloader-udemy-downloader:latest',
     pythonPath: 'python',
     cwd: ''
@@ -946,43 +946,46 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   {t.views.settings.drm.launcher}
                 </label>
                 <select
-                  value={drmConfig.launcher || 'docker'}
+                  value={drmConfig.launcher || 'bundled'}
                   onChange={(e) =>
                     setDrmConfig((prev) => ({
                       ...prev,
-                      launcher: e.target.value as 'python' | 'docker'
+                      launcher: e.target.value as 'python' | 'docker' | 'bundled'
                     }))
                   }
                   className="bg-white/50 dark:bg-black/40 border border-gray-200 dark:border-white/10 rounded-2xl p-3 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                 >
+                  <option value="bundled">{t.views.settings.drm.launcherBundled}</option>
                   <option value="docker">{t.views.settings.drm.launcherDocker}</option>
                   <option value="python">{t.views.settings.drm.launcherPython}</option>
                 </select>
               </div>
 
-              <div className="flex flex-col gap-2">
-                <label className="text-sm font-semibold text-gray-700 dark:text-gray-300">
-                  {(drmConfig.launcher || 'docker') === 'docker'
-                    ? t.views.settings.drm.image
-                    : t.views.settings.drm.pythonPath}
-                </label>
-                <input
-                  type="text"
-                  value={
-                    (drmConfig.launcher || 'docker') === 'docker'
-                      ? drmConfig.image || ''
-                      : drmConfig.pythonPath || ''
-                  }
-                  onChange={(e) =>
-                    setDrmConfig((prev) =>
-                      (prev.launcher || 'docker') === 'docker'
-                        ? { ...prev, image: e.target.value }
-                        : { ...prev, pythonPath: e.target.value }
-                    )
-                  }
-                  className="bg-white/50 dark:bg-black/40 border border-gray-200 dark:border-white/10 rounded-2xl p-3 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                />
-              </div>
+              {(drmConfig.launcher || 'bundled') !== 'bundled' && (
+                <div className="flex flex-col gap-2">
+                  <label className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                    {(drmConfig.launcher || 'bundled') === 'docker'
+                      ? t.views.settings.drm.image
+                      : t.views.settings.drm.pythonPath}
+                  </label>
+                  <input
+                    type="text"
+                    value={
+                      (drmConfig.launcher || 'bundled') === 'docker'
+                        ? drmConfig.image || ''
+                        : drmConfig.pythonPath || ''
+                    }
+                    onChange={(e) =>
+                      setDrmConfig((prev) =>
+                        (prev.launcher || 'bundled') === 'docker'
+                          ? { ...prev, image: e.target.value }
+                          : { ...prev, pythonPath: e.target.value }
+                      )
+                    }
+                    className="bg-white/50 dark:bg-black/40 border border-gray-200 dark:border-white/10 rounded-2xl p-3 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  />
+                </div>
+              )}
 
               <div className="flex flex-col gap-2 md:col-span-2">
                 <label className="text-sm font-semibold text-gray-700 dark:text-gray-300">

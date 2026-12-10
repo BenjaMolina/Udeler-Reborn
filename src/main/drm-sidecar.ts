@@ -11,10 +11,21 @@ export type { DrmSidecarConfig } from '../preload/types/ipc-types'
 export function buildDefaultDrmConfig(userDataDir: string): DrmSidecarConfig {
   return {
     enabled: false,
-    launcher: 'docker',
+    launcher: 'bundled',
     image: 'udemy-downloader-udemy-downloader:latest',
     pythonPath: 'python',
     cwd: userDataDir
+  }
+}
+
+/**
+ * Layout of the packaged engine under a bundled sidecar base dir:
+ * `<base>/drm_sidecar/drm_sidecar.exe` plus `<base>/bin/{ffmpeg,ffprobe,aria2c,yt-dlp}`.
+ */
+export function resolveBundledSidecarPaths(sidecarDir: string): { exe: string; binDir: string } {
+  return {
+    exe: path.join(sidecarDir, 'drm_sidecar', 'drm_sidecar.exe'),
+    binDir: path.join(sidecarDir, 'bin')
   }
 }
 
@@ -79,9 +90,14 @@ export function validateDrmConfig(config: DrmSidecarConfig): DrmSidecarCheckResu
     }
   }
 
-  const launcher = config.launcher ?? 'docker'
+  const launcher = config.launcher ?? 'bundled'
   if (launcher === 'docker') {
     if (!config.image?.trim()) messages.push('Docker image is empty.')
+  } else if (launcher === 'bundled') {
+    if (config.sidecarDir?.trim()) {
+      const { exe } = resolveBundledSidecarPaths(config.sidecarDir.trim())
+      if (!fs.existsSync(exe)) messages.push(`Bundled sidecar executable not found: ${exe}`)
+    }
   } else if (!config.pythonPath?.trim()) {
     messages.push('Python path is empty.')
   }
@@ -142,7 +158,7 @@ export function normalizeDeviceName(raw?: string): string {
  */
 export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
   const courseUrl = buildCourseUrl(job.courseId, job.subdomain, job.courseUrl)
-  const launcher = job.config.launcher ?? 'python'
+  const launcher = job.config.launcher ?? 'bundled'
   const deviceName = normalizeDeviceName(job.config.device)
   if (job.config.device?.trim() && !deviceName) {
     throw new Error(`Invalid DRM device name: ${job.config.device}`)
@@ -151,6 +167,29 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
   const baseEnv: Record<string, string | undefined> = {
     ...process.env,
     UDEMY_TOKEN: job.token
+  }
+
+  if (launcher === 'bundled') {
+    const sidecarDir = job.config.sidecarDir?.trim()
+    if (!sidecarDir) throw new Error('Bundled launcher requires a sidecar directory')
+    const { exe, binDir } = resolveBundledSidecarPaths(sidecarDir)
+    const args = [
+      courseUrl,
+      '-o',
+      job.outDir,
+      '--lecture-id',
+      String(job.lectureId),
+      '--filename',
+      job.filename,
+      ...deviceArgs,
+      ...(job.config.extraArgs ?? [])
+    ]
+    // ffmpeg/ffprobe/aria2c/yt-dlp ship next to the engine; put them first on PATH.
+    const env: Record<string, string | undefined> = {
+      ...baseEnv,
+      PATH: `${binDir}${path.delimiter}${baseEnv.PATH ?? ''}`
+    }
+    return { command: exe, args, cwd: job.config.cwd, env }
   }
 
   if (launcher === 'docker') {

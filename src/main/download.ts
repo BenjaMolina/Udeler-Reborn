@@ -1,7 +1,7 @@
 import { spawn } from 'child_process'
 import type { ChildProcess } from 'child_process'
 import * as crypto from 'crypto'
-import { BrowserWindow, net } from 'electron'
+import { app, BrowserWindow, net } from 'electron'
 import * as fs from 'fs'
 import * as http from 'http'
 import type { ClientRequest, IncomingMessage } from 'http'
@@ -376,6 +376,15 @@ async function fetchLectureAsset(
   }
 }
 
+/** Base dir of the packaged sidecar: env override, then resourcesPath (packaged) or resources/sidecar (dev). */
+function resolveBundledSidecarDir(): string {
+  const override = process.env.UDELER_SIDECAR_DIR?.trim()
+  if (override) return override
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'sidecar')
+    : path.join(app.getAppPath(), 'resources', 'sidecar')
+}
+
 async function downloadDrmLecture(
   req: DownloadRequest,
   targetDir: string,
@@ -386,6 +395,10 @@ async function downloadDrmLecture(
   fs.mkdirSync(outDir, { recursive: true })
 
   const filename = `${cleanLecture}.mov`
+  const effectiveConfig: DrmSidecarConfig =
+    (config.launcher ?? 'bundled') === 'bundled' && !config.sidecarDir?.trim()
+      ? { ...config, sidecarDir: resolveBundledSidecarDir() }
+      : config
   const invocation = buildDrmInvocation({
     courseId: req.courseId,
     lectureId: req.lectureId,
@@ -394,7 +407,7 @@ async function downloadDrmLecture(
     token: req.token,
     filename,
     outDir,
-    config
+    config: effectiveConfig
   })
 
   const sendProgress = (percentage: number, speed = 0): void => {

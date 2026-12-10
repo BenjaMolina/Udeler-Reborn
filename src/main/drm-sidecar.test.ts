@@ -179,6 +179,63 @@ describe('buildDrmInvocation (docker launcher)', () => {
   })
 })
 
+describe('buildDrmInvocation (bundled launcher)', () => {
+  const bundledConfig: DrmSidecarConfig = {
+    enabled: true,
+    launcher: 'bundled',
+    sidecarDir: 'C:/app/resources/sidecar',
+    cwd: 'C:/Work/python-home'
+  }
+  const job = {
+    courseId: 42,
+    lectureId: 53851893,
+    token: TOKEN,
+    filename: '01 - Intro (10m) [ID_53851893].mov',
+    outDir: 'C:/out/.drm-tmp/53851893',
+    config: bundledConfig
+  }
+
+  it('runs the packaged drm_sidecar.exe with the engine argv', () => {
+    const inv = buildDrmInvocation(job)
+    expect(inv.command).toBe(
+      path.join('C:/app/resources/sidecar', 'drm_sidecar', 'drm_sidecar.exe')
+    )
+    expect(inv.cwd).toBe('C:/Work/python-home')
+    expect(inv.args).toEqual([
+      'https://www.udemy.com/course/42/',
+      '-o',
+      'C:/out/.drm-tmp/53851893',
+      '--lecture-id',
+      '53851893',
+      '--filename',
+      '01 - Intro (10m) [ID_53851893].mov'
+    ])
+  })
+
+  it('prepends the bundled bin dir to PATH', () => {
+    const inv = buildDrmInvocation(job)
+    const binDir = path.join('C:/app/resources/sidecar', 'bin')
+    expect(inv.env.PATH?.startsWith(`${binDir}${path.delimiter}`)).toBe(true)
+  })
+
+  it('keeps the token out of the argv', () => {
+    const inv = buildDrmInvocation(job)
+    expect(inv.env.UDEMY_TOKEN).toBe(TOKEN)
+    expect(inv.args.some((arg) => arg.includes(TOKEN))).toBe(false)
+  })
+
+  it('requires a sidecar directory', () => {
+    expect(() =>
+      buildDrmInvocation({ ...job, config: { ...bundledConfig, sidecarDir: undefined } })
+    ).toThrow('sidecar directory')
+  })
+
+  it('passes --device to the bundled engine', () => {
+    const inv = buildDrmInvocation({ ...job, config: { ...bundledConfig, device: 'device' } })
+    expect(inv.args.slice(-2)).toEqual(['--device', 'device'])
+  })
+})
+
 describe('normalizeDeviceName', () => {
   it('trims and strips the .wvd extension', () => {
     expect(normalizeDeviceName('  mydevice.wvd ')).toBe('mydevice')
@@ -266,7 +323,7 @@ describe('buildDefaultDrmConfig', () => {
   it('is disabled by default and points cwd at userData', () => {
     const config = buildDefaultDrmConfig('C:/userData')
     expect(config.enabled).toBe(false)
-    expect(config.launcher).toBe('docker')
+    expect(config.launcher).toBe('bundled')
     expect(config.cwd).toBe('C:/userData')
     expect(config.image).toBe('udemy-downloader-udemy-downloader:latest')
   })
@@ -345,6 +402,19 @@ describe('validateDrmConfig', () => {
     const result = validateDrmConfig({ ...base, launcher: 'python', pythonPath: '', cwd: dir })
     expect(result.ok).toBe(false)
     expect(result.messages.some((m) => m.includes('Python path'))).toBe(true)
+  })
+
+  it('flags a missing bundled executable when sidecarDir is set', () => {
+    const dir = makeTempDir()
+    fs.writeFileSync(path.join(dir, 'keyfile.json'), '{}')
+    const result = validateDrmConfig({
+      enabled: true,
+      launcher: 'bundled',
+      sidecarDir: dir,
+      cwd: dir
+    })
+    expect(result.ok).toBe(false)
+    expect(result.messages.some((m) => m.includes('Bundled sidecar'))).toBe(true)
   })
 })
 
