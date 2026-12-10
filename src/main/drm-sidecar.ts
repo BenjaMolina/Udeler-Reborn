@@ -7,6 +7,27 @@ export type { DrmSidecarConfig } from '../preload/types/ipc-types'
 export const DEFAULT_DRM_CONCURRENT_DOWNLOADS = 8
 export const MIN_DRM_CONCURRENT_DOWNLOADS = 1
 export const MAX_DRM_CONCURRENT_DOWNLOADS = 30
+export const DEFAULT_DRM_QUALITY = 1080
+export const MIN_DRM_QUALITY = 1
+export const MAX_DRM_QUALITY = 4320
+
+/**
+ * Resolve the Settings `videoQuality` string into the numeric `-q` height
+ * expected by `udemy-downloader` (1..4320). `Auto`, `Highest`, and empty values
+ * cap at 1080p to avoid Widevine L3 license 403 rejections on >1080p tracks.
+ */
+export function resolveDrmQuality(videoQuality?: string): number {
+  const raw = videoQuality?.trim().toLowerCase() ?? ''
+  if (!raw || raw === 'auto' || raw === 'highest') return DEFAULT_DRM_QUALITY
+  if (raw === 'lowest') return 360
+  const match = raw.match(/^(\d+)p?$/)
+  if (!match) return DEFAULT_DRM_QUALITY
+  const parsed = Number.parseInt(match[1], 10)
+  if (!Number.isFinite(parsed)) return DEFAULT_DRM_QUALITY
+  if (parsed < MIN_DRM_QUALITY) return MIN_DRM_QUALITY
+  if (parsed > MAX_DRM_QUALITY) return MAX_DRM_QUALITY
+  return parsed
+}
 
 /**
  * Clamp concurrent DASH/HLS fragment downloads to the engine's supported 1..30 range.
@@ -155,6 +176,8 @@ export interface DrmJob {
   filename: string
   /** Temporary output root the engine writes under (Engine creates <root>/<course>/<chapter>/<file>). */
   outDir: string
+  /** Preferred quality from app settings (e.g. "Highest", "1080p", "720p"). */
+  videoQuality?: string
   config: DrmSidecarConfig
 }
 
@@ -197,6 +220,11 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
   }
   const deviceArgs = deviceName ? ['--device', deviceName] : []
   const extraArgs = job.config.extraArgs ?? []
+  const hasExplicitQuality = extraArgs.some(
+    (arg) =>
+      arg === '-q' || arg === '--quality' || arg.startsWith('-q=') || arg.startsWith('--quality=')
+  )
+  const qualityArgs = hasExplicitQuality ? [] : ['-q', String(resolveDrmQuality(job.videoQuality))]
   const hasExplicitConcurrency = extraArgs.some(
     (arg) =>
       arg === '-cd' ||
@@ -227,6 +255,7 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
       String(job.lectureId),
       '--filename',
       job.filename,
+      ...qualityArgs,
       ...concurrencyArgs,
       ...deviceArgs,
       ...extraArgs
@@ -271,6 +300,7 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
       String(job.lectureId),
       '--filename',
       job.filename,
+      ...qualityArgs,
       ...concurrencyArgs,
       ...deviceArgs,
       ...extraArgs
@@ -289,6 +319,7 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
     String(job.lectureId),
     '--filename',
     job.filename,
+    ...qualityArgs,
     ...concurrencyArgs,
     ...deviceArgs,
     ...extraArgs

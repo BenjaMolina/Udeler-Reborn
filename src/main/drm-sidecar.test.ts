@@ -9,12 +9,14 @@ import {
   classifyDrmFailure,
   cleanupDir,
   DEFAULT_DRM_CONCURRENT_DOWNLOADS,
+  DEFAULT_DRM_QUALITY,
   findProducedFile,
   hasEncryptedRemnants,
   moveProducedFile,
   normalizeConcurrentDownloads,
   normalizeDeviceName,
   parseProgressLine,
+  resolveDrmQuality,
   validateDrmConfig,
   type DrmSidecarConfig
 } from './drm-sidecar'
@@ -87,9 +89,26 @@ describe('buildDrmInvocation (python launcher)', () => {
       '53851893',
       '--filename',
       '01 - Intro (10m) [ID_53851893].mov',
+      '-q',
+      String(DEFAULT_DRM_QUALITY),
       '--concurrent-downloads',
       String(DEFAULT_DRM_CONCURRENT_DOWNLOADS)
     ])
+  })
+
+  it('forwards explicit videoQuality via -q and skips -q when already in extraArgs', () => {
+    const inv720 = buildDrmInvocation({ ...job, videoQuality: '720p' })
+    const qIdx = inv720.args.indexOf('-q')
+    expect(qIdx).toBeGreaterThan(-1)
+    expect(inv720.args[qIdx + 1]).toBe('720')
+
+    const invExtra = buildDrmInvocation({
+      ...job,
+      videoQuality: '720p',
+      config: { ...baseConfig, extraArgs: ['--quality', '1440'] }
+    })
+    expect(invExtra.args).not.toContain('-q')
+    expect(invExtra.args.slice(-2)).toEqual(['--quality', '1440'])
   })
 
   it('passes custom concurrentDownloads via --concurrent-downloads', () => {
@@ -172,6 +191,8 @@ describe('buildDrmInvocation (docker launcher)', () => {
       '53851893',
       '--filename',
       '01 - Intro (10m) [ID_53851893].mov',
+      '-q',
+      String(DEFAULT_DRM_QUALITY),
       '--concurrent-downloads',
       String(DEFAULT_DRM_CONCURRENT_DOWNLOADS)
     ])
@@ -232,6 +253,8 @@ describe('buildDrmInvocation (bundled launcher)', () => {
       '53851893',
       '--filename',
       '01 - Intro (10m) [ID_53851893].mov',
+      '-q',
+      String(DEFAULT_DRM_QUALITY),
       '--concurrent-downloads',
       String(DEFAULT_DRM_CONCURRENT_DOWNLOADS)
     ])
@@ -258,6 +281,28 @@ describe('buildDrmInvocation (bundled launcher)', () => {
   it('passes --device to the bundled engine', () => {
     const inv = buildDrmInvocation({ ...job, config: { ...bundledConfig, device: 'device' } })
     expect(inv.args.slice(-2)).toEqual(['--device', 'device'])
+  })
+})
+
+describe('resolveDrmQuality', () => {
+  it('caps Auto, Highest, and missing values at 1080p for Widevine L3 compatibility', () => {
+    expect(resolveDrmQuality(undefined)).toBe(1080)
+    expect(resolveDrmQuality('Auto')).toBe(1080)
+    expect(resolveDrmQuality('Highest')).toBe(1080)
+    expect(resolveDrmQuality('')).toBe(1080)
+  })
+
+  it('maps Lowest to 360 and parses explicit numeric resolutions', () => {
+    expect(resolveDrmQuality('Lowest')).toBe(360)
+    expect(resolveDrmQuality('1080p')).toBe(1080)
+    expect(resolveDrmQuality('720p')).toBe(720)
+    expect(resolveDrmQuality('480p')).toBe(480)
+    expect(resolveDrmQuality('360p')).toBe(360)
+  })
+
+  it('falls back to 1080 on unknown labels and clamps extreme values', () => {
+    expect(resolveDrmQuality('banana')).toBe(1080)
+    expect(resolveDrmQuality('9999p')).toBe(4320)
   })
 })
 

@@ -407,6 +407,7 @@ async function downloadDrmLecture(
     token: req.token,
     filename,
     outDir,
+    videoQuality: req.videoQuality,
     config: effectiveConfig
   })
 
