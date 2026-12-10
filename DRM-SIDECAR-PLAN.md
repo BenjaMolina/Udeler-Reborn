@@ -1,6 +1,6 @@
 # Plan: Integrar descarga DRM en Udeler-Reborn (sidecar Python)
 
-> **Estado:** spike pasos 1–4 completos (sidecar + `spawn` validado + config/UI + progreso por fase). Pendiente: cancel E2E en GUI y empaquetado PyInstaller. Queue: con `drm_sidecar.enabled` la cola ya incluye lectures DRM (commit `6e204ca`).
+> **Estado:** spike pasos 1–5 completos (sidecar + `spawn` + config/UI + progreso + empaquetado bundled). La app corre el motor como `.exe` (sin Python/Docker) con ffmpeg/ffprobe/aria2c/yt-dlp empaquetados. Queue: con `drm_sidecar.enabled` la cola ya incluye lectures DRM (commit `6e204ca`).
 > **Fecha:** 2026-12-05
 > **Repos involucrados:**
 > - UI / producto: `BenjaMolina/Udeler-Reborn` (branch `custom`) — Electron + TypeScript.
@@ -107,6 +107,7 @@ En Settings: importar `keyfile.json` / cargar un `.wvd`. Fase 1 puede apuntar a 
 - Sidecar con **PyInstaller/Nuitka → un único `drm_sidecar.exe`** (sin runtime Python en la máquina del usuario).
 - `ffmpeg` y `yt-dlp` como `extraResources` en `electron-builder.yml`.
 - Resolver rutas de los binarios según `process.resourcesPath` en producción vs. dev.
+- **Runbook de empaquetado:** ver [`PACKAGING.md`](./PACKAGING.md) (ambos repos, orden de dependencia, comandos y verificación).
 
 ## 5. Referencias verificadas (para no re-explorar)
 
@@ -184,9 +185,11 @@ En Settings: importar `keyfile.json` / cargar un `.wvd`. Fase 1 puede apuntar a 
 - [x] E2E GUI: el primer video DRM (`53851893`) se descargó desde la app (103,440,141 bytes, mismo hash/tamaño que la verificación manual).
 - [x] Soporte `.wvd`: campo `device` en la config, `--device` en la invocación, detección de `devices/*.wvd` y selector en Settings.
 - [x] Marcado DRM pre-descarga: badge por curso/lección, botón **Scan DRM** y persistencia de resúmenes (commit `121057f`).
-- [ ] Spike paso 5 — empaquetado PyInstaller + extraResources
+- [x] Spike paso 5 — empaquetado PyInstaller + extraResources
 
 ### Registro
+
+- **2026-12-10 — Paso 5 (empaquetado bundled).** Nuevo launcher `bundled` (default): `DrmSidecarConfig.launcher` suma `'bundled'` y `sidecarDir?`; `buildDrmInvocation` ejecuta `<sidecarDir>/drm_sidecar/drm_sidecar.exe` con cwd = config dir y antepone `<sidecarDir>/bin` al `PATH` (ffmpeg/ffprobe/aria2c/yt-dlp). `download.ts` resuelve el base dir en runtime (`UDELER_SIDECAR_DIR` → `resourcesPath/sidecar` empaquetado → `resources/sidecar` en dev). `settings` suma la opción Bundled y oculta imagen/python en ese modo. `electron-builder.yml` (win) agrega `extraResources: resources/sidecar` y excluye `!resources/sidecar/**` del asar (evita duplicar ~288 MB). `scripts/prepare-sidecar.ts` (+ `npm run prepare:sidecar`, encadenado en `build:win`) ensambla `resources/sidecar/{drm_sidecar,bin}` desde `../udemy-downloader/dist/drm_sidecar` y `../udemy-downloader/sidecar-bin` (binarios git-ignored). `yt-dlp` se toma del release oficial self-contained (el `.exe` de pip es un stub de 0.1 MB). Validado: `typecheck` + `lint` + 101 tests; E2E con el layout empaquetado real (solo `sidecar/bin` en PATH) → `bundled [ID_53851893].mov` 103,442,359 bytes, h264+aac, 557.25 s; `electron-builder --win --dir` deja una sola copia en `resources/sidecar` (app.asar 12.6 MB) y el exe arranca (`--help` exit 0).
 
 - **2026-12-07 — Marcado DRM pre-descarga.** El mapeo de `fetch-curriculum` descartaba `course_is_drmed` y `media_sources`; ahora `mapCurriculumItem` los conserva como `isDrm` (solo assets `Video`) y `summarizeCourseDrm` resume por curso. `MyCoursesTab` muestra un badge por curso (con `drmLectures/totalLectures`) y por lección, y suma **Scan DRM** para recorrer la biblioteca y persistir `drm_course_summaries` con un solo write; abrir un curso o encolarlo en batch también actualiza su resumen. Con el sidecar apagado, el botón de descarga marca DRM antes de intentar; con el sidecar encendido el badge se mantiene pero la descarga queda habilitada. Tests 95. Commit `121057f`.
 
