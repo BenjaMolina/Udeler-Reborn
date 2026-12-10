@@ -220,6 +220,13 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
   }
   const deviceArgs = deviceName ? ['--device', deviceName] : []
   const extraArgs = job.config.extraArgs ?? []
+  const hasExplicitCourseId = extraArgs.some(
+    (arg) => arg === '--course-id' || arg.startsWith('--course-id=')
+  )
+  const courseIdArgs =
+    !hasExplicitCourseId && Number.isInteger(job.courseId) && job.courseId > 0
+      ? ['--course-id', String(job.courseId)]
+      : []
   const hasExplicitQuality = extraArgs.some(
     (arg) =>
       arg === '-q' || arg === '--quality' || arg.startsWith('-q=') || arg.startsWith('--quality=')
@@ -251,6 +258,7 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
       courseUrl,
       '-o',
       job.outDir,
+      ...courseIdArgs,
       '--lecture-id',
       String(job.lectureId),
       '--filename',
@@ -296,6 +304,7 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
       courseUrl,
       '-o',
       '/out',
+      ...courseIdArgs,
       '--lecture-id',
       String(job.lectureId),
       '--filename',
@@ -315,6 +324,7 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
     courseUrl,
     '-o',
     job.outDir,
+    ...courseIdArgs,
     '--lecture-id',
     String(job.lectureId),
     '--filename',

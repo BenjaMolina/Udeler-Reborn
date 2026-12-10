@@ -85,6 +85,8 @@ describe('buildDrmInvocation (python launcher)', () => {
       'https://www.udemy.com/course/42/',
       '-o',
       'C:/out/.drm-tmp/53851893',
+      '--course-id',
+      '42',
       '--lecture-id',
       '53851893',
       '--filename',
@@ -94,6 +96,15 @@ describe('buildDrmInvocation (python launcher)', () => {
       '--concurrent-downloads',
       String(DEFAULT_DRM_CONCURRENT_DOWNLOADS)
     ])
+  })
+
+  it('does not duplicate --course-id when already provided in extraArgs', () => {
+    const inv = buildDrmInvocation({
+      ...job,
+      config: { ...baseConfig, extraArgs: ['--course-id', '999'] }
+    })
+    expect(inv.args.filter((a) => a === '--course-id')).toHaveLength(1)
+    expect(inv.args.slice(-2)).toEqual(['--course-id', '999'])
   })
 
   it('forwards explicit videoQuality via -q and skips -q when already in extraArgs', () => {
@@ -187,6 +198,8 @@ describe('buildDrmInvocation (docker launcher)', () => {
       'https://www.udemy.com/course/42/',
       '-o',
       '/out',
+      '--course-id',
+      '42',
       '--lecture-id',
       '53851893',
       '--filename',
@@ -249,6 +262,8 @@ describe('buildDrmInvocation (bundled launcher)', () => {
       'https://www.udemy.com/course/42/',
       '-o',
       'C:/out/.drm-tmp/53851893',
+      '--course-id',
+      '42',
       '--lecture-id',
       '53851893',
       '--filename',
