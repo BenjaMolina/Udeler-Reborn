@@ -316,6 +316,9 @@ export const EnglishUS = {
         device: 'Widevine device (.wvd)',
         deviceHint:
           'Name of the .wvd file inside devices/ (without extension). Press Test to list detected devices.',
+        concurrentDownloads: 'Concurrent fragments (-cd)',
+        concurrentDownloadsHint:
+          'Parallel DASH/HLS fragments downloaded per lecture (1–30). Default: 8.',
         test: 'Test configuration',
         testing: 'Testing...',
         ok: 'Configuration looks good.'

@@ -137,6 +137,8 @@ export interface DrmSidecarConfig {
   cwd?: string
   /** Name of the .wvd device under devices/ (without the .wvd extension). */
   device?: string
+  /** Concurrent DASH/HLS fragment downloads per lecture (-cd, 1-30, default: 8). */
+  concurrentDownloads?: number
   /** Extra args appended to the python launcher after the standard ones. */
   extraArgs?: string[]
 }

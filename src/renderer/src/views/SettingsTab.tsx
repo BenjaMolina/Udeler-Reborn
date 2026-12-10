@@ -51,7 +51,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     launcher: 'bundled',
     image: 'udemy-downloader-udemy-downloader:latest',
     pythonPath: 'python',
-    cwd: ''
+    cwd: '',
+    concurrentDownloads: 8
   })
   const [savedDrmConfig, setSavedDrmConfig] = useState<DrmSidecarConfig | null>(null)
   const [drmCheck, setDrmCheck] = useState<DrmSidecarCheckResult | null>(null)
@@ -1007,7 +1008,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-col gap-2 md:col-span-2">
+              <div className="flex flex-col gap-2">
                 <label className="text-sm font-semibold text-gray-700 dark:text-gray-300">
                   {t.views.settings.drm.device}
                 </label>
@@ -1026,6 +1027,31 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </datalist>
                 <span className="text-xs text-gray-500 dark:text-gray-400">
                   {t.views.settings.drm.deviceHint}
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <label className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  {t.views.settings.drm.concurrentDownloads}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  step={1}
+                  placeholder="8"
+                  value={drmConfig.concurrentDownloads ?? ''}
+                  onChange={(e) => {
+                    const parsed = Number.parseInt(e.target.value, 10)
+                    setDrmConfig((prev) => ({
+                      ...prev,
+                      concurrentDownloads: Number.isNaN(parsed) ? undefined : parsed
+                    }))
+                  }}
+                  className="bg-white/50 dark:bg-black/40 border border-gray-200 dark:border-white/10 rounded-2xl p-3 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                />
+                <span className="text-xs text-gray-500 dark:text-gray-400">
+                  {t.views.settings.drm.concurrentDownloadsHint}
                 </span>
               </div>
 

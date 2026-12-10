@@ -8,9 +8,11 @@ import {
   buildDrmInvocation,
   classifyDrmFailure,
   cleanupDir,
+  DEFAULT_DRM_CONCURRENT_DOWNLOADS,
   findProducedFile,
   hasEncryptedRemnants,
   moveProducedFile,
+  normalizeConcurrentDownloads,
   normalizeDeviceName,
   parseProgressLine,
   validateDrmConfig,
@@ -84,8 +86,27 @@ describe('buildDrmInvocation (python launcher)', () => {
       '--lecture-id',
       '53851893',
       '--filename',
-      '01 - Intro (10m) [ID_53851893].mov'
+      '01 - Intro (10m) [ID_53851893].mov',
+      '--concurrent-downloads',
+      String(DEFAULT_DRM_CONCURRENT_DOWNLOADS)
     ])
+  })
+
+  it('passes custom concurrentDownloads via --concurrent-downloads', () => {
+    const inv = buildDrmInvocation({
+      ...job,
+      config: { ...baseConfig, concurrentDownloads: 12 }
+    })
+    expect(inv.args.slice(-2)).toEqual(['--concurrent-downloads', '12'])
+  })
+
+  it('does not duplicate --concurrent-downloads when already provided in extraArgs', () => {
+    const inv = buildDrmInvocation({
+      ...job,
+      config: { ...baseConfig, concurrentDownloads: 12, extraArgs: ['-cd', '4'] }
+    })
+    expect(inv.args).not.toContain('--concurrent-downloads')
+    expect(inv.args.slice(-2)).toEqual(['-cd', '4'])
   })
 
   it('passes the token via env only, never on argv', () => {
@@ -150,7 +171,9 @@ describe('buildDrmInvocation (docker launcher)', () => {
       '--lecture-id',
       '53851893',
       '--filename',
-      '01 - Intro (10m) [ID_53851893].mov'
+      '01 - Intro (10m) [ID_53851893].mov',
+      '--concurrent-downloads',
+      String(DEFAULT_DRM_CONCURRENT_DOWNLOADS)
     ])
   })
 
@@ -208,7 +231,9 @@ describe('buildDrmInvocation (bundled launcher)', () => {
       '--lecture-id',
       '53851893',
       '--filename',
-      '01 - Intro (10m) [ID_53851893].mov'
+      '01 - Intro (10m) [ID_53851893].mov',
+      '--concurrent-downloads',
+      String(DEFAULT_DRM_CONCURRENT_DOWNLOADS)
     ])
   })
 
@@ -233,6 +258,20 @@ describe('buildDrmInvocation (bundled launcher)', () => {
   it('passes --device to the bundled engine', () => {
     const inv = buildDrmInvocation({ ...job, config: { ...bundledConfig, device: 'device' } })
     expect(inv.args.slice(-2)).toEqual(['--device', 'device'])
+  })
+})
+
+describe('normalizeConcurrentDownloads', () => {
+  it('defaults to 8 when omitted or non-finite', () => {
+    expect(normalizeConcurrentDownloads(undefined)).toBe(8)
+    expect(normalizeConcurrentDownloads(Number.NaN)).toBe(8)
+  })
+
+  it('clamps to the engine supported range 1..30', () => {
+    expect(normalizeConcurrentDownloads(0)).toBe(1)
+    expect(normalizeConcurrentDownloads(-5)).toBe(1)
+    expect(normalizeConcurrentDownloads(12)).toBe(12)
+    expect(normalizeConcurrentDownloads(50)).toBe(30)
   })
 })
 
@@ -326,6 +365,7 @@ describe('buildDefaultDrmConfig', () => {
     expect(config.launcher).toBe('bundled')
     expect(config.cwd).toBe('C:/userData')
     expect(config.image).toBe('udemy-downloader-udemy-downloader:latest')
+    expect(config.concurrentDownloads).toBe(DEFAULT_DRM_CONCURRENT_DOWNLOADS)
   })
 })
 
@@ -415,6 +455,15 @@ describe('validateDrmConfig', () => {
     })
     expect(result.ok).toBe(false)
     expect(result.messages.some((m) => m.includes('Bundled sidecar'))).toBe(true)
+  })
+
+  it('flags out-of-range or non-integer concurrentDownloads', () => {
+    const dir = makeTempDir()
+    fs.writeFileSync(path.join(dir, 'keyfile.json'), '{}')
+    expect(validateDrmConfig({ ...base, cwd: dir, concurrentDownloads: 0 }).ok).toBe(false)
+    expect(validateDrmConfig({ ...base, cwd: dir, concurrentDownloads: 31 }).ok).toBe(false)
+    expect(validateDrmConfig({ ...base, cwd: dir, concurrentDownloads: 4.5 }).ok).toBe(false)
+    expect(validateDrmConfig({ ...base, cwd: dir, concurrentDownloads: 8 }).ok).toBe(true)
   })
 })
 

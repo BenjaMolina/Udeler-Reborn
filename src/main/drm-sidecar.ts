@@ -4,6 +4,23 @@ import type { DrmSidecarCheckResult, DrmSidecarConfig } from '../preload/types/i
 
 export type { DrmSidecarConfig } from '../preload/types/ipc-types'
 
+export const DEFAULT_DRM_CONCURRENT_DOWNLOADS = 8
+export const MIN_DRM_CONCURRENT_DOWNLOADS = 1
+export const MAX_DRM_CONCURRENT_DOWNLOADS = 30
+
+/**
+ * Clamp concurrent DASH/HLS fragment downloads to the engine's supported 1..30 range.
+ */
+export function normalizeConcurrentDownloads(raw?: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return DEFAULT_DRM_CONCURRENT_DOWNLOADS
+  }
+  const value = Math.trunc(raw)
+  if (value < MIN_DRM_CONCURRENT_DOWNLOADS) return MIN_DRM_CONCURRENT_DOWNLOADS
+  if (value > MAX_DRM_CONCURRENT_DOWNLOADS) return MAX_DRM_CONCURRENT_DOWNLOADS
+  return value
+}
+
 /**
  * Default sidecar configuration. Opt-in (`enabled: false`) so the regular
  * non-DRM download path stays unchanged until the user configures it.
@@ -14,7 +31,8 @@ export function buildDefaultDrmConfig(userDataDir: string): DrmSidecarConfig {
     launcher: 'bundled',
     image: 'udemy-downloader-udemy-downloader:latest',
     pythonPath: 'python',
-    cwd: userDataDir
+    cwd: userDataDir,
+    concurrentDownloads: DEFAULT_DRM_CONCURRENT_DOWNLOADS
   }
 }
 
@@ -102,6 +120,20 @@ export function validateDrmConfig(config: DrmSidecarConfig): DrmSidecarCheckResu
     messages.push('Python path is empty.')
   }
 
+  if (config.concurrentDownloads !== undefined) {
+    const cd = config.concurrentDownloads
+    if (
+      typeof cd !== 'number' ||
+      !Number.isInteger(cd) ||
+      cd < MIN_DRM_CONCURRENT_DOWNLOADS ||
+      cd > MAX_DRM_CONCURRENT_DOWNLOADS
+    ) {
+      messages.push(
+        `Concurrent fragment downloads must be a whole number between ${MIN_DRM_CONCURRENT_DOWNLOADS} and ${MAX_DRM_CONCURRENT_DOWNLOADS}.`
+      )
+    }
+  }
+
   return {
     ok: messages.length === 0,
     configDirExists,
@@ -164,6 +196,20 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
     throw new Error(`Invalid DRM device name: ${job.config.device}`)
   }
   const deviceArgs = deviceName ? ['--device', deviceName] : []
+  const extraArgs = job.config.extraArgs ?? []
+  const hasExplicitConcurrency = extraArgs.some(
+    (arg) =>
+      arg === '-cd' ||
+      arg === '--concurrent-downloads' ||
+      arg.startsWith('-cd=') ||
+      arg.startsWith('--concurrent-downloads=')
+  )
+  const concurrencyArgs = hasExplicitConcurrency
+    ? []
+    : [
+        '--concurrent-downloads',
+        String(normalizeConcurrentDownloads(job.config.concurrentDownloads))
+      ]
   const baseEnv: Record<string, string | undefined> = {
     ...process.env,
     UDEMY_TOKEN: job.token
@@ -181,8 +227,9 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
       String(job.lectureId),
       '--filename',
       job.filename,
+      ...concurrencyArgs,
       ...deviceArgs,
-      ...(job.config.extraArgs ?? [])
+      ...extraArgs
     ]
     // ffmpeg/ffprobe/aria2c/yt-dlp ship next to the engine; put them first on PATH.
     const env: Record<string, string | undefined> = {
@@ -224,8 +271,9 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
       String(job.lectureId),
       '--filename',
       job.filename,
+      ...concurrencyArgs,
       ...deviceArgs,
-      ...(job.config.extraArgs ?? [])
+      ...extraArgs
     )
     return { command: 'docker', args, env: baseEnv }
   }
@@ -241,8 +289,9 @@ export function buildDrmInvocation(job: DrmJob): SidecarInvocation {
     String(job.lectureId),
     '--filename',
     job.filename,
+    ...concurrencyArgs,
     ...deviceArgs,
-    ...(job.config.extraArgs ?? [])
+    ...extraArgs
   ]
   return { command: pythonPath, args, cwd: job.config.cwd, env: baseEnv }
 }
