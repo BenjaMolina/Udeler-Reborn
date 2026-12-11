@@ -17,6 +17,10 @@
 
 ---
 
+> [!IMPORTANT]
+> The DRM engine is a separate repository: **[udemy-downloader](https://github.com/BenjaMolina/udemy-downloader)** (Python).
+> The app bundles its prebuilt `.exe`; see [`PACKAGING.md`](./PACKAGING.md) for the full build/packaging flow.
+
 ## ✨ Premium Features
 
 - **📚 Intelligent Course Updates & Archiving**
