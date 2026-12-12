@@ -403,19 +403,36 @@ export function hasEncryptedRemnants(rootDir: string): boolean {
   return false
 }
 
+const TRANSIENT_DOWNLOADER_RE =
+  /return code from the downloader was non-0|timed out|timeout|connection reset|econnreset|etimedout|http error (?:429|5\d\d)|unable to download|download failed/i
+
+const NON_RETRYABLE_DRM_RE =
+  /user_canceled|no content key|missing content key|no key found and no device|invalid drm device name|bundled launcher requires/i
+
 /**
  * Turn the engine's diagnostic output into an actionable failure reason.
- * The engine exits 0 even when a lecture cannot be decrypted, so this is the
- * only way to tell the user why no output file was produced.
+ * The engine exits 0 even when a lecture fails, so inspect downloader/network
+ * failures before falling back to checking encrypted remnants on disk.
  */
-export function classifyDrmFailure(stdout: string, outDir: string): string {
-  if (/no key found and no device/i.test(stdout)) {
+export function classifyDrmFailure(output: string, outDir: string): string {
+  if (/no key found and no device/i.test(output)) {
     return 'no content key for this lecture and no Widevine device configured. Add its KID/key to keyfile.json or provide a .wvd device.'
+  }
+  if (TRANSIENT_DOWNLOADER_RE.test(output)) {
+    return 'the downloader failed while fetching encrypted stream segments (network/downloader error).'
   }
   if (hasEncryptedRemnants(outDir)) {
     return 'the engine downloaded the encrypted stream but could not decrypt it (missing content key).'
   }
   return ''
+}
+
+/** True when a DRM sidecar error looks transient (network/downloader drop) and is worth retrying. */
+export function isRetryableDrmFailure(message: string): boolean {
+  if (!message || NON_RETRYABLE_DRM_RE.test(message)) return false
+  return /downloader failed|exited with code|timed out|timeout|econnreset|etimedout|connection reset|network/i.test(
+    message
+  )
 }
 
 /** Move a produced file to its destination, falling back to copy+unlink across volumes. */

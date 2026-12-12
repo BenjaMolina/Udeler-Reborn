@@ -12,6 +12,7 @@ import {
   DEFAULT_DRM_QUALITY,
   findProducedFile,
   hasEncryptedRemnants,
+  isRetryableDrmFailure,
   moveProducedFile,
   normalizeConcurrentDownloads,
   normalizeDeviceName,
@@ -407,6 +408,17 @@ describe('classifyDrmFailure', () => {
     expect(reason).toContain('.wvd')
   })
 
+  it('classifies non-0 downloader exit even when encrypted remnants exist', () => {
+    const root = makeTempDir()
+    fs.writeFileSync(path.join(root, '56855615.encrypted.mp4.part'), 'x')
+    const reason = classifyDrmFailure(
+      '[06:42:20] WARNING: Return code from the downloader was non-0 (error), skipping!',
+      root
+    )
+    expect(reason).toContain('downloader failed')
+    expect(reason).not.toContain('missing content key')
+  })
+
   it('explains encrypted remnants when no diagnostic line is available', () => {
     const root = makeTempDir()
     fs.writeFileSync(path.join(root, 'lecture.encrypted.m4a'), 'x')
@@ -415,6 +427,34 @@ describe('classifyDrmFailure', () => {
 
   it('returns an empty string when nothing is known', () => {
     expect(classifyDrmFailure('unrelated output', makeTempDir())).toBe('')
+  })
+})
+
+describe('isRetryableDrmFailure', () => {
+  it('retries transient downloader, network, and non-zero exit failures', () => {
+    expect(
+      isRetryableDrmFailure(
+        'DRM sidecar: the downloader failed while fetching encrypted stream segments (network/downloader error).'
+      )
+    ).toBe(true)
+    expect(isRetryableDrmFailure('DRM sidecar exited with code 1. ECONNRESET')).toBe(true)
+    expect(isRetryableDrmFailure('DRM sidecar: request timed out')).toBe(true)
+  })
+
+  it('does not retry missing keys, invalid device config, or cancellations', () => {
+    expect(isRetryableDrmFailure('USER_CANCELED')).toBe(false)
+    expect(
+      isRetryableDrmFailure(
+        'DRM sidecar: the engine downloaded the encrypted stream but could not decrypt it (missing content key).'
+      )
+    ).toBe(false)
+    expect(
+      isRetryableDrmFailure(
+        'DRM sidecar: no content key for this lecture and no Widevine device configured.'
+      )
+    ).toBe(false)
+    expect(isRetryableDrmFailure('Invalid DRM device name: ../bad')).toBe(false)
+    expect(isRetryableDrmFailure('Bundled launcher requires a sidecar directory')).toBe(false)
   })
 })
 

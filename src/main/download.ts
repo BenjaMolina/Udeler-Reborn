@@ -16,6 +16,7 @@ import {
   classifyDrmFailure,
   cleanupDir,
   findProducedFile,
+  isRetryableDrmFailure,
   moveProducedFile,
   parseProgressLine,
   type DrmSidecarConfig
@@ -411,12 +412,22 @@ async function downloadDrmLecture(
     config: effectiveConfig
   })
 
+  let lastIpcTime = 0
+  let lastReportedPercent = -1
   const sendProgress = (percentage: number, speed = 0): void => {
+    const rounded = Math.max(0, Math.min(100, Math.round(percentage)))
+    const now = Date.now()
+    const isBoundary = rounded === 0 || rounded === 100
+    if (!isBoundary && (rounded === lastReportedPercent || now - lastIpcTime < 250)) {
+      return
+    }
+    lastIpcTime = now
+    lastReportedPercent = rounded
     const mainWindow = BrowserWindow.getAllWindows()[0]
     if (mainWindow) {
       mainWindow.webContents.send('download-progress', {
         lectureId: req.lectureId,
-        percentage,
+        percentage: rounded,
         speed
       })
     }
@@ -484,7 +495,8 @@ async function downloadDrmLecture(
       }
       const produced = findProducedFile(outDir, req.lectureId)
       if (!produced) {
-        const reason = classifyDrmFailure(stdoutTail, outDir)
+        const combinedOutput = `${stdoutTail}\n${stderrTail}`
+        const reason = classifyDrmFailure(combinedOutput, outDir)
         cleanupDir(outDir)
         reject(
           new Error(
@@ -735,7 +747,31 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
     asset.media_sources?.some((source) => source.type === 'application/dash+xml') ?? false
 
   if (drmConfig?.enabled && req.type === 'Video' && (isDashDrm || !downloadUrl)) {
-    return await downloadDrmLecture(req, targetDir, cleanLecture, drmConfig)
+    const maxDrmAttempts = req.autoRetry ? 3 : 1
+    let drmAttempt = 0
+    while (drmAttempt < maxDrmAttempts) {
+      if (canceledDownloads.has(req.lectureId)) return 'USER_CANCELED'
+      try {
+        return await downloadDrmLecture(req, targetDir, cleanLecture, drmConfig)
+      } catch (err: unknown) {
+        drmAttempt++
+        const errMsg = err instanceof Error ? err.message : String(err)
+        if (
+          drmAttempt >= maxDrmAttempts ||
+          canceledDownloads.has(req.lectureId) ||
+          !isRetryableDrmFailure(errMsg)
+        ) {
+          throw err
+        }
+        const retryDelayMs = computeLectureRetryDelayMs(drmAttempt, errMsg)
+        console.warn(
+          `DRM sidecar attempt ${drmAttempt} failed for ${req.lectureId} (${errMsg}); retrying in ${retryDelayMs}ms...`
+        )
+        await new Promise<void>((resolve): void => {
+          setTimeout(resolve, retryDelayMs)
+        })
+      }
+    }
   }
 
   if (!downloadUrl)
