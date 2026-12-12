@@ -1227,6 +1227,7 @@ export const DownloadsTab: React.FC<DownloadsTabProps> = ({
                   ref={videoRef}
                   key={selectedMedia.path}
                   src={`local://${encodeURIComponent(selectedMedia.path)}`}
+                  crossOrigin="anonymous"
                   controls
                   autoPlay
                   onTimeUpdate={handleTimeUpdate}
