@@ -4,8 +4,10 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
-  useState
+  useState,
+  useSyncExternalStore
 } from 'react'
 import type {
   AppSettings,
@@ -26,6 +28,61 @@ import {
   upsertFailedTask
 } from '../utils/failed-downloads'
 
+interface DownloadProgressSnapshot {
+  downloadPercentages: Record<number, number>
+  downloadSpeeds: Record<number, number>
+}
+
+const progressListeners = new Set<() => void>()
+let progressSnapshot: DownloadProgressSnapshot = {
+  downloadPercentages: {},
+  downloadSpeeds: {}
+}
+
+function subscribeProgress(listener: () => void): () => void {
+  progressListeners.add(listener)
+  return () => {
+    progressListeners.delete(listener)
+  }
+}
+
+function getProgressSnapshot(): DownloadProgressSnapshot {
+  return progressSnapshot
+}
+
+function publishLectureProgress(lectureId: number, percentage: number, speed: number): void {
+  const prevPercent = progressSnapshot.downloadPercentages[lectureId]
+  const prevSpeed = progressSnapshot.downloadSpeeds[lectureId]
+  if (prevPercent === percentage && prevSpeed === speed) return
+
+  progressSnapshot = {
+    downloadPercentages:
+      prevPercent === percentage
+        ? progressSnapshot.downloadPercentages
+        : { ...progressSnapshot.downloadPercentages, [lectureId]: percentage },
+    downloadSpeeds:
+      prevSpeed === speed
+        ? progressSnapshot.downloadSpeeds
+        : { ...progressSnapshot.downloadSpeeds, [lectureId]: speed }
+  }
+  for (const listener of progressListeners) {
+    listener()
+  }
+}
+
+function resetProgressStore(): void {
+  if (
+    Object.keys(progressSnapshot.downloadPercentages).length === 0 &&
+    Object.keys(progressSnapshot.downloadSpeeds).length === 0
+  ) {
+    return
+  }
+  progressSnapshot = { downloadPercentages: {}, downloadSpeeds: {} }
+  for (const listener of progressListeners) {
+    listener()
+  }
+}
+
 const DownloadContext = createContext<DownloadContextType | undefined>(undefined)
 
 export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
@@ -40,12 +97,14 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
   // --- QUEUE WORKERS ---
   const downloadQueue = useRef<QueuedDownloadTask[]>([])
   const failedTasksRef = useRef<FailedDownloadTask[]>([])
+  const queueSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastTaskbarPercent = useRef<number>(-2)
 
-  const [downloadPercentages, setDownloadPercentages] = useState<Record<number, number>>({})
-  const [downloadSpeeds, setDownloadSpeeds] = useState<Record<number, number>>({})
   const [activeDownloads, setActiveDownloads] = useState<
     Record<number, { title: string; courseTitle: string }>
   >({})
+  const activeDownloadsRef = useRef<Record<number, { title: string; courseTitle: string }>>({})
+  activeDownloadsRef.current = activeDownloads
 
   const activeWorkers = useRef<number>(0)
   const isQueuePaused = useRef<boolean>(false)
@@ -53,52 +112,66 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
   const totalSessionItems = useRef<number>(0)
   const completedSessionItems = useRef<number>(0)
 
+  const updateTaskbarProgress = useCallback(
+    (status: 'idle' | 'running' | 'paused', activeMap: Record<number, unknown>): void => {
+      const activeKeys = Object.keys(activeMap)
+      if (status === 'idle' && activeKeys.length === 0) {
+        totalSessionItems.current = 0
+        completedSessionItems.current = 0
+        if (lastTaskbarPercent.current !== -1) {
+          lastTaskbarPercent.current = -1
+          window.api.invoke('os-set-progress', -1)
+        }
+        return
+      }
+
+      const percentages = progressSnapshot.downloadPercentages
+      const sumOfActivePercentages = activeKeys.reduce(
+        (acc, key) => acc + (percentages[parseInt(key)] || 0),
+        0
+      )
+      const total = totalSessionItems.current || 1
+      const completed = completedSessionItems.current
+      const globalProgress = Math.min(
+        1,
+        Math.max(0.01, (completed + sumOfActivePercentages / 100) / total)
+      )
+      const roundedStep = Math.round(globalProgress * 100)
+      if (roundedStep !== lastTaskbarPercent.current) {
+        lastTaskbarPercent.current = roundedStep
+        window.api.invoke('os-set-progress', globalProgress)
+      }
+    },
+    []
+  )
+
   useEffect(() => {
     const unsubscribe = window.api.onDownloadProgress((data) => {
-      setDownloadPercentages((prev) => ({
-        ...prev,
-        [data.lectureId]: data.percentage
-      }))
-      setDownloadSpeeds((prev) => ({
-        ...prev,
-        [data.lectureId]: data.speed
-      }))
+      publishLectureProgress(data.lectureId, data.percentage, data.speed)
+      updateTaskbarProgress(queueStatus, activeDownloadsRef.current)
     })
 
     return () => {
       unsubscribe()
     }
-  }, [])
+  }, [queueStatus, updateTaskbarProgress])
 
   useEffect(() => {
     window.api.invoke('os-update-queue-menu', queueStatus)
+  }, [queueStatus])
 
-    const activeKeys = Object.keys(activeDownloads)
-    const totalActive = activeKeys.length
-
+  useEffect(() => {
+    const totalActive = Object.keys(activeDownloads).length
     if (queueStatus === 'idle' && totalActive === 0) {
-      totalSessionItems.current = 0
-      completedSessionItems.current = 0
-      window.api.invoke('os-set-progress', -1)
       window.api.invoke('os-set-tray-tooltip', 'Udeler Reborn - Idle')
     } else {
-      const sumOfActivePercentages = activeKeys.reduce(
-        (acc, key) => acc + (downloadPercentages[parseInt(key)] || 0),
-        0
-      )
-      const total = totalSessionItems.current || 1
-      const completed = completedSessionItems.current
-
-      let globalProgress = (completed + sumOfActivePercentages / 100) / total
-      globalProgress = Math.min(1, Math.max(0.01, globalProgress))
-
-      window.api.invoke('os-set-progress', globalProgress)
       window.api.invoke(
         'os-set-tray-tooltip',
         `Udeler: ${totalActive} active, ${queueCount} queued`
       )
     }
-  }, [activeDownloads, downloadPercentages, queueCount, queueStatus])
+    updateTaskbarProgress(queueStatus, activeDownloads)
+  }, [activeDownloads, queueCount, queueStatus, updateTaskbarProgress])
 
   useEffect(() => {
     const loadSavedQueue = async (): Promise<void> => {
@@ -135,6 +208,7 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
   const updateFailedTasks = useCallback(
     (updater: (prev: FailedDownloadTask[]) => FailedDownloadTask[]): void => {
       const next = updater(failedTasksRef.current)
+      if (next === failedTasksRef.current) return
       failedTasksRef.current = next
       setFailedTasks(next)
       window.api.invoke('store-set', 'saved_failed_tasks', next)
@@ -142,11 +216,41 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
     []
   )
 
-  const syncQueueToDisk = useCallback((): void => {
-    setQueuedTasks([...downloadQueue.current])
-    setQueueCount(downloadQueue.current.length)
+  const flushQueueToDisk = useCallback((): void => {
+    if (queueSaveTimer.current) {
+      clearTimeout(queueSaveTimer.current)
+      queueSaveTimer.current = null
+    }
     window.api.invoke('store-set', 'saved_queue', downloadQueue.current)
   }, [])
+
+  const syncQueueToDisk = useCallback(
+    (immediate = false): void => {
+      setQueuedTasks([...downloadQueue.current])
+      setQueueCount(downloadQueue.current.length)
+      if (immediate) {
+        flushQueueToDisk()
+        return
+      }
+      if (queueSaveTimer.current) clearTimeout(queueSaveTimer.current)
+      queueSaveTimer.current = setTimeout(() => {
+        queueSaveTimer.current = null
+        window.api.invoke('store-set', 'saved_queue', downloadQueue.current)
+      }, 300)
+    },
+    [flushQueueToDisk]
+  )
+
+  useEffect(() => {
+    const handleBeforeUnload = (): void => {
+      if (queueSaveTimer.current) flushQueueToDisk()
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      if (queueSaveTimer.current) flushQueueToDisk()
+    }
+  }, [flushQueueToDisk])
 
   const moveQueueItem = useCallback(
     (fromIndex: number, toIndex: number): void => {
@@ -691,7 +795,7 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
         window.api.invoke('pause-download', id)
       }
     })
-    syncQueueToDisk()
+    syncQueueToDisk(true)
   }, [downloadProgress, syncQueueToDisk])
 
   const resumeQueue = useCallback((): void => {
@@ -717,7 +821,7 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
         window.api.invoke('pause-download', id)
       }
     })
-    syncQueueToDisk()
+    syncQueueToDisk(true)
   }, [downloadProgress, syncQueueToDisk])
 
   const scheduleResume = useCallback((): void => {
@@ -760,9 +864,9 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
       }
     })
 
-    syncQueueToDisk()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    resetProgressStore()
+    syncQueueToDisk(true)
+  }, [downloadProgress, syncQueueToDisk])
 
   useEffect(() => {
     const unsubPause = window.api.onSchedulePause(() => {
@@ -790,39 +894,58 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
     }
   }, [queueStatus, schedulePause, scheduleResume, pauseQueue, resumeQueue, cancelQueue])
 
-  return (
-    <DownloadContext.Provider
-      value={{
-        downloadProgress,
-        setDownloadProgress,
-        downloadPercentages,
-        downloadSpeeds,
-        activeDownloads,
-        queueStatus,
-        queueCount,
-        queuedTasks,
-        failedTasks,
-        isPathAlertOpen,
-        setIsPathAlertOpen,
-        validateDownloadPath,
-        handleDownloadItem,
-        startDownloadQueue,
-        startBatchDownloadQueue,
-        pauseQueue,
-        resumeQueue,
-        cancelQueue,
-        moveQueueItem,
-        removeQueueItem,
-        prioritizeQueueItem,
-        retryFailedItem,
-        retryAllFailed,
-        dismissFailedItem,
-        clearFailedTasks
-      }}
-    >
-      {children}
-    </DownloadContext.Provider>
+  const contextValue = useMemo<DownloadContextType>(
+    () => ({
+      downloadProgress,
+      setDownloadProgress,
+      activeDownloads,
+      queueStatus,
+      queueCount,
+      queuedTasks,
+      failedTasks,
+      isPathAlertOpen,
+      setIsPathAlertOpen,
+      validateDownloadPath,
+      handleDownloadItem,
+      startDownloadQueue,
+      startBatchDownloadQueue,
+      pauseQueue,
+      resumeQueue,
+      cancelQueue,
+      moveQueueItem,
+      removeQueueItem,
+      prioritizeQueueItem,
+      retryFailedItem,
+      retryAllFailed,
+      dismissFailedItem,
+      clearFailedTasks
+    }),
+    [
+      downloadProgress,
+      activeDownloads,
+      queueStatus,
+      queueCount,
+      queuedTasks,
+      failedTasks,
+      isPathAlertOpen,
+      validateDownloadPath,
+      handleDownloadItem,
+      startDownloadQueue,
+      startBatchDownloadQueue,
+      pauseQueue,
+      resumeQueue,
+      cancelQueue,
+      moveQueueItem,
+      removeQueueItem,
+      prioritizeQueueItem,
+      retryFailedItem,
+      retryAllFailed,
+      dismissFailedItem,
+      clearFailedTasks
+    ]
   )
+
+  return <DownloadContext.Provider value={contextValue}>{children}</DownloadContext.Provider>
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -832,4 +955,18 @@ export const useDownload = (): DownloadContextType => {
     throw new Error('useDownload must be used within a DownloadProvider')
   }
   return context
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export const useDownloadProgress = (): DownloadProgressSnapshot => {
+  return useSyncExternalStore(subscribeProgress, getProgressSnapshot, getProgressSnapshot)
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export const useLectureProgress = (lectureId: number): number => {
+  return useSyncExternalStore(
+    subscribeProgress,
+    () => progressSnapshot.downloadPercentages[lectureId] || 0,
+    () => 0
+  )
 }

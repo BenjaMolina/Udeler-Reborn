@@ -25,5 +25,8 @@ export const removeFailedTaskById = (
   list: FailedDownloadTask[],
   lectureId: number
 ): FailedDownloadTask[] => {
+  if (!list.some((task) => task.item.id === lectureId)) {
+    return list
+  }
   return list.filter((task) => task.item.id !== lectureId)
 }

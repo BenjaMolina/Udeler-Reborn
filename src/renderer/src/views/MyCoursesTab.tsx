@@ -1,4 +1,4 @@
-import { useDownload } from '@renderer/contexts/DownloadContext'
+import { useDownload, useLectureProgress } from '@renderer/contexts/DownloadContext'
 import { useI18n } from '@renderer/contexts/I18nContext'
 import {
   CourseDrmSummary,
@@ -19,11 +19,18 @@ interface MyCoursesTabProps {
   onNavHandled?: () => void
 }
 
+let sessionCoursesCache: Course[] | null = null
+let hasFetchedCoursesThisSession = false
+
+const LectureProgressPercent: React.FC<{ lectureId: number }> = ({ lectureId }) => {
+  const percent = useLectureProgress(lectureId)
+  return <>{percent}%</>
+}
+
 export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHandled }) => {
   const {
     downloadProgress,
     setDownloadProgress,
-    downloadPercentages = {},
     queueStatus,
     validateDownloadPath,
     handleDownloadItem,
@@ -35,7 +42,7 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
   } = useDownload()
   const { t } = useI18n()
 
-  const [courses, setCourses] = useState<Course[]>([])
+  const [courses, setCourses] = useState<Course[]>(() => sessionCoursesCache ?? [])
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [isFetchingCourses, setIsFetchingCourses] = useState<boolean>(false)
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null)
@@ -72,6 +79,8 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
     setIsFetchingCourses(true)
     try {
       const data = await window.api.invoke('fetch-courses')
+      sessionCoursesCache = data
+      hasFetchedCoursesThisSession = true
       setCourses(data)
       window.api.invoke('store-set', 'cached_courses', data)
     } catch (error) {
@@ -82,9 +91,31 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
   }, [])
 
   useEffect(() => {
-    setTimeout(() => {
-      loadCourses()
-    }, 0)
+    let cancelled = false
+
+    const hydrateAndRefresh = async (): Promise<void> => {
+      if (!sessionCoursesCache) {
+        try {
+          const cached = (await window.api.invoke('store-get', 'cached_courses')) as
+            Course[] | undefined
+          if (!cancelled && Array.isArray(cached) && cached.length > 0) {
+            sessionCoursesCache = cached
+            setCourses(cached)
+          }
+        } catch (error) {
+          console.error('Failed to load cached courses:', error)
+        }
+      }
+
+      if (!cancelled && !hasFetchedCoursesThisSession) {
+        await loadCourses()
+      }
+    }
+
+    void hydrateAndRefresh()
+    return () => {
+      cancelled = true
+    }
   }, [loadCourses])
 
   useEffect(() => {
@@ -951,7 +982,6 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
                         (item.isDrm && !drmSidecarEnabled ? 'drm' : undefined)
                       const chapterForThisItem = activeChapterName
                       const chapterIndexForThisItem = activeChapterIndex
-                      const percent = downloadPercentages[item.id] || 0
                       return (
                         <div
                           key={item.id}
@@ -1137,7 +1167,7 @@ export const MyCoursesTab: React.FC<MyCoursesTabProps> = ({ navCourseId, onNavHa
                                           d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
                                         />
                                       </svg>{' '}
-                                      {percent}%
+                                      <LectureProgressPercent lectureId={item.id} />
                                     </>
                                   )}
                                   {status === 'success' && '  Saved'}

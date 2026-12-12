@@ -1,18 +1,11 @@
-import { useDownload } from '@renderer/contexts/DownloadContext'
+import { useDownload, useDownloadProgress } from '@renderer/contexts/DownloadContext'
 import { useI18n } from '@renderer/contexts/I18nContext'
 import React, { useRef, useState } from 'react'
 
 export const GlobalDownloadWidget: React.FC = () => {
-  const {
-    activeDownloads,
-    downloadPercentages,
-    queueCount,
-    queueStatus,
-    pauseQueue,
-    resumeQueue,
-    cancelQueue,
-    downloadSpeeds
-  } = useDownload()
+  const { activeDownloads, queueCount, queueStatus, pauseQueue, resumeQueue, cancelQueue } =
+    useDownload()
+  const { downloadPercentages, downloadSpeeds } = useDownloadProgress()
   const { t } = useI18n()
 
   const [isHovered, setIsHovered] = useState(false)
